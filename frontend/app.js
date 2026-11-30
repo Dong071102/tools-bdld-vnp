@@ -1934,6 +1934,8 @@ async function runExportLocalization({ autoDownload = true } = {}) {
     exportLoading = true;
     btnStartExport.disabled = true;
     document.getElementById("export-download-wrapper").style.display = "none";
+    const failedWrapper = document.getElementById("export-failed-wrapper");
+    if (failedWrapper) failedWrapper.style.display = "none";
 
     // Update sidebar nav label at start
     const menuExport = document.getElementById("menu-export");
@@ -1970,64 +1972,115 @@ async function runExportLocalization({ autoDownload = true } = {}) {
     });
 
     const excelBuffers = new Array(totalBatches).fill(null);
+    const failedBatchCodes = new Array(totalBatches).fill(null);
     let successCount = 0;
     let hasError = false;
     let nextIndex = 0;
+    const MAX_BATCH_RETRIES = 3;
 
     const downloadBatch = async (index, workerId) => {
         const batchCodes = chunks[index];
         const label = document.getElementById(`batch-label-${index}`);
         label.className = "batch-label processing";
 
-        addExportLog(`Luồng ${workerId + 1} đang tải Lô ${index + 1}/${totalBatches}...`, "info");
-
-        try {
-            const res = await fetch(`${API_BASE_DINHVI}/api/export-batch`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...getHeaders()
-                },
-                body: JSON.stringify({
-                    codes: batchCodes,
-                    sessionIndex: activeSessionIndexes[workerId]
-                }),
-                signal: AbortSignal.timeout(60000)
-            });
-
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                throw new Error(errData.error || `HTTP ${res.status}`);
+        let lastErrMsg = "";
+        for (let attempt = 1; attempt <= MAX_BATCH_RETRIES; attempt++) {
+            const sessionSlot = activeSessionIndexes[(workerId + attempt - 1) % activeSessionIndexes.length];
+            if (attempt === 1) {
+                addExportLog(`Luồng ${sessionSlot + 1} đang tải Lô ${index + 1}/${totalBatches}...`, "info");
+            } else {
+                addExportLog(`Thử lại Lô ${index + 1}/${totalBatches} (lần ${attempt}/${MAX_BATCH_RETRIES}) trên Luồng ${sessionSlot + 1}...`, "warning");
             }
 
-            const arrayBuffer = await res.arrayBuffer();
-            excelBuffers[index] = arrayBuffer;
-            successCount += batchCodes.length;
+            try {
+                const res = await fetch(`${API_BASE_DINHVI}/api/export-batch`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...getHeaders()
+                    },
+                    body: JSON.stringify({
+                        codes: batchCodes,
+                        sessionIndex: sessionSlot
+                    }),
+                    signal: AbortSignal.timeout(60000)
+                });
 
-            label.className = "batch-label success";
-            addExportLog(`Lô ${index + 1}/${totalBatches} thành công.`, "success");
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || `HTTP ${res.status}`);
+                }
 
-            const completedCount = excelBuffers.filter(Boolean).length;
-            const pct = Math.round(5 + (completedCount / totalBatches) * 80);
-            const pctText = `${pct}%`;
-            progressBar.style.width = pctText;
-            progressText.textContent = pctText;
+                const arrayBuffer = await res.arrayBuffer();
+                excelBuffers[index] = arrayBuffer;
+                successCount += batchCodes.length;
 
-            // Update sidebar nav label
-            const menuExport = document.getElementById("menu-export");
-            if (menuExport) {
-                menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> Đang định vị (${pctText})`;
-            }
+                label.className = "batch-label success";
+                addExportLog(`Lô ${index + 1}/${totalBatches} thành công${attempt > 1 ? ` (lần thử ${attempt})` : ""}.`, "success");
 
-        } catch (err) {
-            label.className = "batch-label error";
-            const errMsg = err.name === 'TimeoutError' ? 'Hết thời gian chờ (60s) từ máy chủ VNPost' : err.message;
-            addExportLog(`Lỗi tải Lô ${index + 1}: ${errMsg}`, "error");
-            if (errMsg.includes("Cookie") || errMsg.includes("hết hạn")) {
-                hasError = true;
+                const completedCount = excelBuffers.filter(Boolean).length;
+                const pct = Math.round(5 + (completedCount / totalBatches) * 80);
+                const pctText = `${pct}%`;
+                progressBar.style.width = pctText;
+                progressText.textContent = pctText;
+
+                const menuExport = document.getElementById("menu-export");
+                if (menuExport) {
+                    menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> Đang định vị (${pctText})`;
+                }
+                return;
+            } catch (err) {
+                lastErrMsg = err.name === 'TimeoutError' ? 'Hết thời gian chờ (60s) từ máy chủ VNPost' : err.message;
+                addExportLog(`Lỗi tải Lô ${index + 1} (lần ${attempt}/${MAX_BATCH_RETRIES}): ${lastErrMsg}`, "error");
+                if ((lastErrMsg.includes("Cookie") || lastErrMsg.includes("hết hạn")) && activeSessionIndexes.length === 1) {
+                    hasError = true;
+                    break;
+                }
+                if (attempt < MAX_BATCH_RETRIES) {
+                    await new Promise(r => setTimeout(r, 2000 * attempt));
+                }
             }
         }
-    }
+
+        // Vẫn lỗi sau MAX_BATCH_RETRIES lần thử -> lưu danh sách mã lỗi
+        label.className = "batch-label error";
+        failedBatchCodes[index] = batchCodes;
+        addExportLog(`Lô ${index + 1}/${totalBatches} thất bại sau ${MAX_BATCH_RETRIES} lần thử (${batchCodes.length} bưu gửi): ${lastErrMsg}`, "error");
+    };
+
+    const showFailedCodesBanner = () => {
+        const allFailed = failedBatchCodes.flat().filter(Boolean);
+        if (allFailed.length === 0) return;
+        const failedCount = failedBatchCodes.filter(Boolean).length;
+        const ts = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+        const txtName = `DanhSachBG_Loi_${ts}.txt`;
+        const txtBlob = new Blob([allFailed.join("\n")], { type: "text/plain;charset=utf-8" });
+        const txtUrl = window.URL.createObjectURL(txtBlob);
+
+        const wrap = document.getElementById("export-failed-wrapper");
+        const summary = document.getElementById("export-failed-summary");
+        const dlBtn = document.getElementById("btn-download-failed-codes");
+        const retryBtn = document.getElementById("btn-retry-failed-codes");
+
+        if (summary) {
+            summary.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Có ${allFailed.length} bưu gửi (${failedCount} lô) định vị lỗi sau ${MAX_BATCH_RETRIES} lần thử`;
+        }
+        if (dlBtn) {
+            dlBtn.href = txtUrl;
+            dlBtn.download = txtName;
+        }
+        if (retryBtn) {
+            retryBtn.onclick = () => {
+                if (codesInput) {
+                    codesInput.value = allFailed.join("\n");
+                    badgeCodesCount.textContent = `${allFailed.length} mã`;
+                }
+                showToast(`Đã nạp ${allFailed.length} mã bưu gửi lỗi vào ô nhập để định vị lại.`, "info");
+            };
+        }
+        if (wrap) wrap.style.display = "block";
+        showToast(`Cảnh báo: ${allFailed.length} bưu gửi (${failedCount} lô) định vị lỗi. Bạn có thể tải file .txt tại Tiến trình xử lý.`, "warning");
+    };
 
     const worker = async (workerId) => {
         while (nextIndex < totalBatches && !hasError) {
@@ -2043,6 +2096,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
     }
 
     await Promise.all(workers);
+    showFailedCodesBanner();
 
     const validBuffers = excelBuffers.filter(Boolean);
     if (hasError || validBuffers.length === 0) {

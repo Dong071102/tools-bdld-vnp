@@ -732,6 +732,22 @@
                             </a>
                         </div>
 
+                        <div id="export-failed-wrapper" style="display: none; padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35); margin-top: 8px;">
+                            <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
+                                <span id="export-failed-summary" style="font-size: 13px; font-weight: 600; color: #dc2626;">
+                                    <i class="fa-solid fa-triangle-exclamation"></i> Có 0 bưu gửi định vị lỗi
+                                </span>
+                                <div style="display: inline-flex; gap: 6px; flex-wrap: wrap;">
+                                    <a id="btn-download-failed-codes" class="btn btn-danger btn-sm" href="#" download="DanhSachBG_Loi.txt">
+                                        <i class="fa-solid fa-file-lines"></i> Tải DS BG lỗi (.txt)
+                                    </a>
+                                    <button type="button" id="btn-retry-failed-codes" class="btn btn-secondary btn-sm">
+                                        <i class="fa-solid fa-rotate-right"></i> Nạp lại để định vị
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="batch-list-wrapper">
                             <h3 class="section-label">Danh sách lô tải</h3>
                             <div class="batch-grid" id="export-batches-checklist"></div>

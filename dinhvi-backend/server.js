@@ -540,22 +540,39 @@ app.post('/api/export', authenticateToken, async (req, res) => {
     }
 
     const excelBuffers = new Array(chunks.length).fill(null);
+    const failedCodes = [];
     let nextIdx = 0;
     let sessionExpiredErr = null;
+    const MAX_BATCH_RETRIES = 3;
     const workerCount = Math.min(workerCookies.length, chunks.length);
     console.log(`[Export] ${req.user.username}: ${cleanCodes.length} mã (${chunks.length} lô), chạy song song ${workerCount} luồng.`);
 
     const runWorker = async (workerId) => {
-      const cookie = workerCookies[workerId];
       while (nextIdx < chunks.length && !sessionExpiredErr) {
         const batchIdx = nextIdx++;
-        try {
-          excelBuffers[batchIdx] = await exportBatchFromVnpost(chunks[batchIdx], cookie);
-        } catch (err) {
-          console.error(`[Export] Luồng ${workerId + 1} lỗi tải lô ${batchIdx + 1}:`, err.message);
-          if (err.message.includes('Phiên đăng nhập VNPost hết hạn')) {
-            sessionExpiredErr = err.message;
+        let succeeded = false;
+        let lastErr = null;
+        for (let attempt = 1; attempt <= MAX_BATCH_RETRIES; attempt++) {
+          const cookie = workerCookies[(workerId + attempt - 1) % workerCookies.length];
+          try {
+            excelBuffers[batchIdx] = await exportBatchFromVnpost(chunks[batchIdx], cookie);
+            succeeded = true;
+            break;
+          } catch (err) {
+            lastErr = err;
+            console.error(`[Export] Lô ${batchIdx + 1} (lần ${attempt}/${MAX_BATCH_RETRIES}) lỗi:`, err.message);
+            if (err.message.includes('Phiên đăng nhập VNPost hết hạn') && workerCookies.length === 1) {
+              sessionExpiredErr = err.message;
+              break;
+            }
+            if (attempt < MAX_BATCH_RETRIES) {
+              await new Promise(r => setTimeout(r, 2000 * attempt));
+            }
           }
+        }
+        if (!succeeded) {
+          failedCodes.push(...chunks[batchIdx]);
+          console.error(`[Export] Lô ${batchIdx + 1} thất bại sau ${MAX_BATCH_RETRIES} lần thử (${chunks[batchIdx].length} mã): ${lastErr?.message}`);
         }
       }
     };
@@ -569,6 +586,10 @@ app.post('/api/export', authenticateToken, async (req, res) => {
     }
     const merged = await mergeExcelBuffers(validBuffers);
     if (!merged) return res.status(500).json({ error: 'Gộp dữ liệu Excel thất bại.' });
+    if (failedCodes.length > 0) {
+      res.setHeader('X-Failed-Codes-Count', String(failedCodes.length));
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Failed-Codes-Count');
+    }
     return sendMergedExcel(res, merged);
   } catch (err) {
     console.error(err);
