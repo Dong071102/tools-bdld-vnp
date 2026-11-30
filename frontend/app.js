@@ -2274,27 +2274,38 @@ async function loadUsersList() {
             return;
         }
 
+        const currentUser = JSON.parse(localStorage.getItem("vnpost_user") || "{}");
+        data.sort((a, b) => {
+            if (a.role === "admin" && b.role !== "admin") return -1;
+            if (a.role !== "admin" && b.role === "admin") return 1;
+            return String(a.username || "").localeCompare(String(b.username || ""));
+        });
+
         tbody.innerHTML = "";
         data.forEach(user => {
             const tr = document.createElement("tr");
-            const roleBadge = user.role === "admin" ? "badge badge-success" : "badge badge-primary";
-            const roleText = user.role === "admin" ? "Admin" : "Nhân viên";
+            const isAdminRow = user.role === "admin";
+            const isSelf = user.id === currentUser.id;
+            const roleBadge = isAdminRow ? "badge badge-success" : "badge badge-primary";
+            const roleText = isAdminRow ? "Admin" : "Nhân viên";
             const vnpostUserText = user.vnpost_username ? `<code style="font-size: 13px; color: var(--accent-emerald); font-weight: bold;">${user.vnpost_username}</code>` : `<span class="text-muted" style="font-size: 13px;">Chưa cấu hình</span>`;
+            const selfTag = isSelf ? ` <span class="badge" style="font-size: 11px; background: var(--accent-emerald-light); color: var(--accent-emerald); margin-left: 4px;">Bạn</span>` : "";
 
             tr.innerHTML = `
-                <td style="font-weight: 700;">${user.username}</td>
+                <td style="font-weight: 700;">${user.username}${selfTag}</td>
                 <td>${vnpostUserText}</td>
                 <td><span class="${roleBadge}">${roleText}</span></td>
                 <td>${user.concurrency_limit} luồng</td>
                 <td>${user.created_at || '-'}</td>
                 <td class="text-right">
                     <button class="btn btn-secondary btn-sm btn-edit-user"><i class="fa-solid fa-pen"></i> Sửa</button>
-                    <button class="btn btn-danger btn-sm btn-delete-user"><i class="fa-solid fa-trash"></i> Xóa</button>
+                    ${isSelf ? "" : `<button class="btn btn-danger btn-sm btn-delete-user"><i class="fa-solid fa-trash"></i> Xóa</button>`}
                 </td>
             `;
 
             tr.querySelector(".btn-edit-user").addEventListener("click", () => openEditUserModal(user));
-            tr.querySelector(".btn-delete-user").addEventListener("click", () => deleteUserAccount(user.id));
+            const delBtn = tr.querySelector(".btn-delete-user");
+            if (delBtn) delBtn.addEventListener("click", () => deleteUserAccount(user.id));
 
             tbody.appendChild(tr);
         });

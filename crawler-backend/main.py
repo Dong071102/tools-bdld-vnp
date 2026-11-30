@@ -1693,7 +1693,7 @@ def admin_get_users(_admin: dict = Depends(require_admin)):
         with conn.cursor() as cursor:
             cursor.execute(
                 "SELECT id, username, role, concurrency_limit, created_at, vnpost_username, vnpost_password "
-                "FROM users ORDER BY username"
+                "FROM users ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, username"
             )
             return [
                 {
