@@ -2900,21 +2900,34 @@ function initSettingsView() {
     const renderAutoLoctonStatus = (status) => {
         const bar = document.getElementById("auto-locton-status-bar");
         const runBtn = document.getElementById("btn-run-auto-export-now");
+        const progWrap = document.getElementById("auto-locton-progress-wrap");
+        const progLabel = document.getElementById("auto-locton-progress-label");
+        const progPct = document.getElementById("auto-locton-progress-pct");
+        const progFill = document.getElementById("auto-locton-progress-fill");
         if (!bar || !status) return;
         if (status.is_running) {
-            bar.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> <strong>${status.step || "Đang chạy quy trình tự động..."}</strong>`;
+            const pct = Math.max(5, Math.min(99, Number(status.progress) || 5));
+            bar.innerHTML = "";
+            if (progWrap) progWrap.style.display = "block";
+            if (progLabel) progLabel.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${status.step || "Đang chạy quy trình tự động..."}`;
+            if (progPct) progPct.textContent = `${pct}%`;
+            if (progFill) {
+                progFill.style.width = `${pct}%`;
+                progFill.style.background = "linear-gradient(90deg, #0d9488, #10b981)";
+            }
             if (runBtn) {
                 runBtn.disabled = true;
-                runBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang chạy...`;
+                runBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang chạy (${pct}%)...`;
             }
             if (!autoLoctonPollTimer) {
-                autoLoctonPollTimer = setInterval(loadScheduleConfigUI, 3000);
+                autoLoctonPollTimer = setInterval(loadScheduleConfigUI, 2000);
             }
         } else {
             if (autoLoctonPollTimer) {
                 clearInterval(autoLoctonPollTimer);
                 autoLoctonPollTimer = null;
             }
+            if (progWrap) progWrap.style.display = "none";
             if (runBtn) {
                 runBtn.disabled = false;
                 runBtn.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;

@@ -1298,7 +1298,16 @@
                                         <i class="fa-solid fa-play"></i> Chạy tự động ngay
                                     </button>
                                 </div>
-                                <div id="auto-locton-status-bar" class="text-muted" style="font-size: 13px; margin-bottom: 8px;"></div>
+                                <div id="auto-locton-status-bar" class="text-muted" style="font-size: 13px; margin-bottom: 6px;"></div>
+                                <div id="auto-locton-progress-wrap" style="display: none; margin-bottom: 10px;">
+                                    <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
+                                        <span id="auto-locton-progress-label" style="font-weight: 600; color: var(--accent-emerald);">Đang chuẩn bị...</span>
+                                        <span id="auto-locton-progress-pct" style="font-weight: 700; color: var(--accent-emerald);">0%</span>
+                                    </div>
+                                    <div style="width: 100%; height: 8px; background: var(--border-subtle, #e2e8f0); border-radius: 999px; overflow: hidden;">
+                                        <div id="auto-locton-progress-fill" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0d9488, #10b981); border-radius: 999px; transition: width 0.4s ease;"></div>
+                                    </div>
+                                </div>
                                 <div id="auto-exports-list" class="text-muted" style="font-size: 13px;">Chưa có kết quả đối soát tự động nào.</div>
                             </div>
                         </div>

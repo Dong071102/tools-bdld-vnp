@@ -86,6 +86,7 @@ auto_locton_lock = threading.Lock()
 auto_locton_state = {
     "is_running": False,
     "step": "",
+    "progress": 0,
     "last_run_time": None,
     "last_status": "Chưa chạy",
     "last_error": "",
@@ -459,6 +460,7 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
     with auto_locton_lock:
         auto_locton_state["is_running"] = True
         auto_locton_state["last_error"] = ""
+        auto_locton_state["progress"] = 5
         auto_locton_state["step"] = "Bước 1/3: Đang xuất dữ liệu hàng tồn..."
         auto_locton_state["last_status"] = "Đang chạy"
         try:
@@ -473,7 +475,8 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             hangton_bytes = hangton_buf.getvalue()
 
             # Bước 2: Định vị VNPost qua dinhvi-backend
-            auto_locton_state["step"] = f"Bước 2/3: Kiểm tra luồng & định vị {len(item_codes)} bưu gửi..."
+            auto_locton_state["progress"] = 18
+            auto_locton_state["step"] = f"Bước 2/3: Kiểm tra luồng & chuẩn bị định vị {len(item_codes)} bưu gửi..."
             svc_user = _get_vnpost_service_user()
             if not svc_user:
                 raise RuntimeError("Chưa có tài khoản nào cấu hình tài khoản/mật khẩu VNPost trong hệ thống.")
@@ -489,6 +492,7 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             sessions = st_res.json().get("sessions", []) if st_res.ok else []
             has_active = any(s.get("active") for s in sessions)
             if not has_active:
+                auto_locton_state["progress"] = 28
                 auto_locton_state["step"] = "Bước 2/3: Đang tự động giải captcha kết nối luồng VNPost..."
                 auto_res = requests.post(
                     f"{DINHVI_BACKEND_URL}/api/vnpost/auto-session",
@@ -500,6 +504,7 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
                     err_msg = auto_res.json().get("error") if auto_res.headers.get("content-type", "").startswith("application/json") else auto_res.text[:200]
                     raise RuntimeError(f"Tự động kết nối luồng VNPost thất bại: {err_msg}")
 
+            auto_locton_state["progress"] = 45
             auto_locton_state["step"] = f"Bước 2/3: Đang tải dữ liệu định vị cho {len(item_codes)} bưu gửi..."
             exp_res = requests.post(
                 f"{DINHVI_BACKEND_URL}/api/export",
@@ -513,6 +518,7 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             dinhvi_bytes = exp_res.content
 
             # Bước 3: Đối soát lọc tồn qua locton-backend
+            auto_locton_state["progress"] = 75
             auto_locton_state["step"] = "Bước 3/3: Đang đối soát lọc tồn bưu gửi..."
             proc_res = requests.post(
                 f"{LOCTON_BACKEND_URL}/api/locton/process",
@@ -532,6 +538,8 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             locton_stats = proc_json.get("stats") or {}
 
             # Xuất file Excel kết quả lọc tồn 3 bảng
+            auto_locton_state["progress"] = 90
+            auto_locton_state["step"] = "Bước 3/3: Đang xuất & lưu file Excel kết quả..."
             excel_res = requests.post(
                 f"{LOCTON_BACKEND_URL}/api/locton/export",
                 json={
@@ -569,8 +577,9 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             _cleanup_old_auto_exports()
 
             size = os.path.getsize(xlsx_path)
+            auto_locton_state["progress"] = 100
             auto_locton_state["last_status"] = "Thành công"
-            auto_locton_state["step"] = f"Hoàn tất: {filename} (Bảng 1: {locton_stats.get('bang1Count', 0)}, Bảng 2: {locton_stats.get('bang2Count', 0)})"
+            auto_locton_state["step"] = f"Hoàn tất: {filename} (Tồn thực tế: {locton_stats.get('bang1Count', 0)}, Trạng thái khác: {locton_stats.get('bang2Count', 0)})"
             auto_locton_state["last_filename"] = filename
             logger.info(f"Daily auto-locton saved: {filename} ({size} bytes, stats={locton_stats})")
             return {
@@ -580,6 +589,7 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
                 "created_at": created_str,
             }
         except Exception as e:
+            auto_locton_state["progress"] = 0
             auto_locton_state["last_status"] = "Lỗi"
             auto_locton_state["last_error"] = str(e)
             auto_locton_state["step"] = f"Lỗi: {e}"
