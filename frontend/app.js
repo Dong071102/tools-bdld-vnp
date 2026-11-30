@@ -214,6 +214,7 @@ const btnRefresh = document.getElementById("btn-refresh");
 const btnTriggerCrawl = document.getElementById("btn-trigger-crawl");
 const btnExportExcel = document.getElementById("btn-export-excel");
 const btnLocateExcel = document.getElementById("btn-locate-excel");
+const btnAutoLocton = document.getElementById("btn-auto-locton");
 const btnOpenColumnConfig = document.getElementById("btn-open-column-config");
 const btnCloseColumnConfig = document.getElementById("btn-close-column-config");
 const btnSaveColumnConfig = document.getElementById("btn-save-column-config");
@@ -1013,6 +1014,65 @@ if (btnSaveColumnConfig) {
     });
 }
 
+// Helper dùng chung: lấy toàn bộ mã bưu gửi theo bộ lọc hiện tại của bảng 2/
+async function fetchFilteredDetailedCodes() {
+    let codes = [];
+
+    // 1. Thử lấy danh sách mã siêu nhẹ dạng codes_only=true (nhanh, <100KB, không lỗi Content-Length)
+    try {
+        const queryParams = new URLSearchParams({
+            codes_only: "true",
+            search: filters.search || "",
+            pos_name: filters.pos_name || "",
+            loai_ton: filters.loai_ton || "",
+            status_name: filters.status_name || "",
+            nhom_kh: filters.nhom_kh || ""
+        });
+
+        const res = await fetch(`/api/detailed?${queryParams.toString()}`);
+        if (res.ok) {
+            const data = await res.json();
+            if (data && Array.isArray(data.codes)) {
+                codes = data.codes;
+            } else if (data && Array.isArray(data.rows)) {
+                codes = data.rows.map(r => r.item_code).filter(Boolean);
+            }
+        }
+    } catch (fastErr) {
+        console.warn("Lấy mã nhanh thất bại, thử phân trang an toàn:", fastErr);
+    }
+
+    // 2. Dự phòng an toàn: Phân trang nhỏ (1.000 dòng/lần) nếu cách 1 chưa có dữ liệu hoặc lỗi proxy
+    if (!codes || codes.length === 0) {
+        const pageSize = 1000;
+        let page = 1;
+        let hasMore = true;
+        while (hasMore) {
+            const queryParams = new URLSearchParams({
+                page: page,
+                page_size: pageSize,
+                search: filters.search || "",
+                pos_name: filters.pos_name || "",
+                loai_ton: filters.loai_ton || "",
+                status_name: filters.status_name || "",
+                nhom_kh: filters.nhom_kh || ""
+            });
+            const res = await fetch(`/api/detailed?${queryParams.toString()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const pageCodes = (data.rows || []).map(r => r.item_code).filter(Boolean);
+            codes.push(...pageCodes);
+            if (pageCodes.length < pageSize || codes.length >= (data.total || 0) || page > 50) {
+                hasMore = false;
+            } else {
+                page++;
+            }
+        }
+    }
+
+    return codes;
+}
+
 // Locate all filtered items
 if (btnLocateExcel) {
     btnLocateExcel.addEventListener("click", async () => {
@@ -1021,59 +1081,7 @@ if (btnLocateExcel) {
         btnLocateExcel.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang lấy mã...`;
 
         try {
-            let codes = [];
-
-            // 1. Thử lấy danh sách mã siêu nhẹ dạng codes_only=true (nhanh, <100KB, không lỗi Content-Length)
-            try {
-                const queryParams = new URLSearchParams({
-                    codes_only: "true",
-                    search: filters.search || "",
-                    pos_name: filters.pos_name || "",
-                    loai_ton: filters.loai_ton || "",
-                    status_name: filters.status_name || "",
-                    nhom_kh: filters.nhom_kh || ""
-                });
-
-                const res = await fetch(`/api/detailed?${queryParams.toString()}`);
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data && Array.isArray(data.codes)) {
-                        codes = data.codes;
-                    } else if (data && Array.isArray(data.rows)) {
-                        codes = data.rows.map(r => r.item_code).filter(Boolean);
-                    }
-                }
-            } catch (fastErr) {
-                console.warn("Lấy mã nhanh thất bại, thử phân trang an toàn:", fastErr);
-            }
-
-            // 2. Dự phòng an toàn: Phân trang nhỏ (1.000 dòng/lần) nếu cách 1 chưa có dữ liệu hoặc lỗi proxy
-            if (!codes || codes.length === 0) {
-                const pageSize = 1000;
-                let page = 1;
-                let hasMore = true;
-                while (hasMore) {
-                    const queryParams = new URLSearchParams({
-                        page: page,
-                        page_size: pageSize,
-                        search: filters.search || "",
-                        pos_name: filters.pos_name || "",
-                        loai_ton: filters.loai_ton || "",
-                        status_name: filters.status_name || "",
-                        nhom_kh: filters.nhom_kh || ""
-                    });
-                    const res = await fetch(`/api/detailed?${queryParams.toString()}`);
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const data = await res.json();
-                    const pageCodes = (data.rows || []).map(r => r.item_code).filter(Boolean);
-                    codes.push(...pageCodes);
-                    if (pageCodes.length < pageSize || codes.length >= (data.total || 0) || page > 50) {
-                        hasMore = false;
-                    } else {
-                        page++;
-                    }
-                }
-            }
+            const codes = await fetchFilteredDetailedCodes();
 
             if (codes.length === 0) {
                 showToast("Không tìm thấy bưu gửi nào khớp bộ lọc hiện tại để định vị.", "warning");
@@ -1105,6 +1113,114 @@ if (btnLocateExcel) {
         } finally {
             btnLocateExcel.disabled = false;
             btnLocateExcel.innerHTML = originalHtml;
+        }
+    });
+}
+
+// Tự động: Xuất Excel tồn -> Kết nối luồng (nếu cần) -> Định vị VNPost -> Đưa vào Lọc tồn bưu gửi
+let autoLoctonRunning = false;
+if (btnAutoLocton) {
+    btnAutoLocton.addEventListener("click", async () => {
+        if (autoLoctonRunning || exportLoading) {
+            showToast("Đang có tiến trình định vị/lọc tồn chạy. Vui lòng chờ hoàn tất.", "warning");
+            return;
+        }
+        autoLoctonRunning = true;
+        const originalHtml = btnAutoLocton.innerHTML;
+        btnAutoLocton.disabled = true;
+        btnAutoLocton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang xuất tồn...`;
+
+        try {
+            // Bước 1: Tải file Excel hàng tồn theo đúng bộ lọc hiện tại + lấy danh sách mã bưu gửi
+            const exportParams = new URLSearchParams({
+                pos_name: filters.pos_name || "",
+                loai_ton: filters.loai_ton || "",
+                status_name: filters.status_name || "",
+                nhom_kh: filters.nhom_kh || "",
+                search: filters.search || "",
+                sort_col: sortCol,
+                sort_dir: sortDir
+            });
+
+            showToast("Bước 1/3: Đang xuất dữ liệu Excel hàng tồn...", "info");
+            const [hangtonRes, codes] = await Promise.all([
+                fetch(`/api/summary/export?${exportParams.toString()}`),
+                fetchFilteredDetailedCodes()
+            ]);
+
+            if (!hangtonRes.ok) {
+                throw new Error(`Xuất Excel tồn thất bại (HTTP ${hangtonRes.status})`);
+            }
+            if (!codes || codes.length === 0) {
+                showToast("Không tìm thấy bưu gửi nào khớp bộ lọc hiện tại để lọc tồn.", "warning");
+                return;
+            }
+
+            const hangtonBlob = await hangtonRes.blob();
+            const ts = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+            let hangtonName = `ChiTietTon_${ts}.xlsx`;
+            const disp = hangtonRes.headers.get("content-disposition");
+            if (disp && disp.includes("filename=")) {
+                const m = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disp);
+                if (m && m[1]) hangtonName = m[1].replace(/['"]/g, "");
+            }
+            const hangtonFile = new File([hangtonBlob], hangtonName, {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            });
+
+            // Bước 2: Chuyển sang màn Định vị, kiểm tra/tự động kết nối luồng và chạy định vị
+            if (codesInput) {
+                codesInput.value = codes.join("\n");
+                badgeCodesCount.textContent = `${codes.length} mã`;
+            }
+            switchView("export");
+
+            btnAutoLocton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Kiểm tra luồng...`;
+            await loadSessionsStatus();
+
+            if (activeSessionIndexes.length === 0) {
+                showToast("Chưa có luồng VNPost hoạt động — đang tự động giải captcha tạo luồng...", "info");
+                addExportLog("Tự động kết nối luồng VNPost bằng AI trước khi định vị...", "info");
+                for (let i = 0; i < userConcurrencyLimit; i++) {
+                    try {
+                        await autoConnectSession(i);
+                        await loadSessionsStatus();
+                    } catch (err) {
+                        addExportLog(`Luồng ${i + 1}: ${err.message}`, "error");
+                    }
+                }
+                await loadSessionsStatus();
+                if (activeSessionIndexes.length === 0) {
+                    throw new Error("Không thể tự động kết nối luồng VNPost nào. Vui lòng thử lại hoặc giải captcha thủ công.");
+                }
+            }
+
+            btnAutoLocton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang định vị...`;
+            showToast(`Bước 2/3: Đang định vị ${codes.length} bưu gửi trên VNPost...`, "info");
+            const exportResult = await runExportLocalization({ autoDownload: false });
+            if (!exportResult || !exportResult.blob) {
+                throw new Error("Định vị bưu gửi không thành công.");
+            }
+
+            const dinhViFile = new File([exportResult.blob], exportResult.fileName, {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            });
+
+            // Bước 3: Tự động chuyển sang Lọc tồn, nạp 2 file và chạy phân tích
+            btnAutoLocton.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang lọc tồn...`;
+            showToast("Bước 3/3: Đang đưa dữ liệu vào Lọc tồn bưu gửi...", "info");
+            switchView("locton");
+            setLoctonFiles(hangtonFile, dinhViFile);
+            await handleLoctonProcess();
+
+            showToast("Hoàn tất tự động: Xuất Excel tồn → Định vị → Lọc tồn bưu gửi!", "success");
+        } catch (err) {
+            console.error("[Auto LocTon Error]:", err);
+            showToast(`Lọc tồn tự động thất bại: ${err.message}`, "error");
+        } finally {
+            autoLoctonRunning = false;
+            btnAutoLocton.disabled = false;
+            btnAutoLocton.innerHTML = originalHtml;
         }
     });
 }
@@ -1428,7 +1544,7 @@ document.getElementById("menu-logout").addEventListener("click", (e) => {
 
 
 // Tab / View Switching controller
-const views = ["dashboard", "thongke", "export", "locton", "users"];
+const views = ["dashboard", "thongke", "export", "locton", "autolocton", "users"];
 let activeView = "dashboard";
 
 
@@ -1483,6 +1599,11 @@ function switchView(viewName) {
 
     if (viewName === "locton") {
         initLoctonView();
+    }
+
+    if (viewName === "autolocton") {
+        initAutoLoctonView();
+        loadAutoLoctonView();
     }
 
     if (viewName === "users") {
@@ -1669,6 +1790,71 @@ document.getElementById("frm-session-captcha").addEventListener("submit", async 
     }
 });
 
+// Auto-solve captcha (Python AI) and connect one thread
+async function autoConnectSession(index) {
+    const res = await fetch(`${API_BASE_DINHVI}/api/vnpost/auto-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getHeaders() },
+        body: JSON.stringify({ sessionIndex: index, password: sessionStorage.getItem("vnpost_pass") || "" })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+}
+
+async function runWithBusyButton(btn, label, fn) {
+    const original = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${label}`;
+    try {
+        await fn();
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = original;
+    }
+}
+
+document.getElementById("btn-session-captcha-auto").addEventListener("click", (e) =>
+    runWithBusyButton(e.currentTarget, "Đang giải...", async () => {
+        try {
+            const data = await autoConnectSession(captchaSessionIndex);
+            document.getElementById("session-captcha-form").style.display = "none";
+            showToast(data.message, "success");
+            loadSessionsStatus();
+        } catch (err) {
+            showToast("Tự giải captcha thất bại: " + err.message, "error");
+            loadSessionCaptchaImage();
+        }
+    })
+);
+
+document.getElementById("btn-auto-sessions").addEventListener("click", (e) =>
+    runWithBusyButton(e.currentTarget, "Đang tạo luồng...", async () => {
+        const pending = [];
+        for (let i = 0; i < userConcurrencyLimit; i++) {
+            if (!activeSessionIndexes.includes(i)) pending.push(i);
+        }
+        if (pending.length === 0) {
+            showToast("Tất cả luồng đều đang hoạt động.", "success");
+            return;
+        }
+        document.getElementById("session-captcha-form").style.display = "none";
+        let ok = 0;
+        // Tuần tự để tránh VNPost chặn khi đăng nhập dồn dập
+        for (const i of pending) {
+            try {
+                await autoConnectSession(i);
+                ok++;
+                loadSessionsStatus();
+            } catch (err) {
+                showToast(`Luồng ${i + 1}: ${err.message}`, "error");
+            }
+        }
+        showToast(`Đã tự động kết nối ${ok}/${pending.length} luồng.`, ok === pending.length ? "success" : "warning");
+        loadSessionsStatus();
+    })
+);
+
 // Reset threads
 document.getElementById("btn-reset-sessions").addEventListener("click", async () => {
     if (!confirm("Bạn có chắc chắn muốn đặt lại tất cả các luồng kết nối VNPost không?")) return;
@@ -1725,24 +1911,24 @@ function addExportLog(message, type = "info") {
     consoleLogs.scrollTop = consoleLogs.scrollHeight;
 }
 
-btnStartExport.addEventListener("click", async () => {
-    if (exportLoading) return;
+async function runExportLocalization({ autoDownload = true } = {}) {
+    if (exportLoading) return null;
 
     const text = codesInput.value.trim();
     if (!text) {
         showToast("Vui lòng nhập mã bưu gửi.", "warning");
-        return;
+        return null;
     }
 
     if (activeSessionIndexes.length === 0) {
         showToast("Không có luồng kết nối VNPost nào đang hoạt động. Vui lòng kết nối ít nhất 1 luồng.", "error");
-        return;
+        return null;
     }
 
     const codes = text.split(/[\s,\n]+/).map(c => c.trim().toUpperCase()).filter(c => c.length > 0);
     if (codes.length === 0) {
         showToast("Mã bưu gửi không hợp lệ.", "warning");
-        return;
+        return null;
     }
 
     exportLoading = true;
@@ -1865,7 +2051,11 @@ btnStartExport.addEventListener("click", async () => {
         addExportLog("Tiến trình xuất dữ liệu bị hủy bỏ do lỗi phiên VNPost hoặc captcha luồng.", "error");
         exportLoading = false;
         btnStartExport.disabled = false;
-        return;
+        const menuExport = document.getElementById("menu-export");
+        if (menuExport) {
+            menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i> Xuất Excel (Định vị)`;
+        }
+        return null;
     }
 
     addExportLog(`Đã tải xong các lô. Đang kết hợp và gộp file...`, "info");
@@ -1994,21 +2184,27 @@ btnStartExport.addEventListener("click", async () => {
         }
         document.getElementById("export-download-wrapper").style.display = "block";
 
-        // Tự động tải xuống file Excel
-        const a = document.createElement("a");
-        a.href = downloadUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        if (autoDownload) {
+            const a = document.createElement("a");
+            a.href = downloadUrl;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
 
         progressBar.style.width = "100%";
         progressText.textContent = "100%";
-        addExportLog(`Hoàn tất! Xuất thành công ${successCount}/${codes.length} bưu gửi. Đang tải file...`, "success");
+        addExportLog(
+            autoDownload
+                ? `Hoàn tất! Xuất thành công ${successCount}/${codes.length} bưu gửi. Đang tải file...`
+                : `Hoàn tất! Đã định vị ${successCount}/${codes.length} bưu gửi. Đang chuyển sang Lọc tồn...`,
+            "success"
+        );
+        return { blob, fileName };
 
     } catch (err) {
         // Cứu cánh cuối cùng: nếu kết nối mạng thất bại, thử ép gộp bằng SheetJS lần nữa
-        let recovered = false;
         if (window.XLSX && validBuffers.length > 0) {
             try {
                 const blob = mergeExcelBuffersInBrowser(validBuffers);
@@ -2021,27 +2217,28 @@ btnStartExport.addEventListener("click", async () => {
                 }
                 document.getElementById("export-download-wrapper").style.display = "block";
 
-                const a = document.createElement("a");
-                a.href = downloadUrl;
-                a.download = fileName;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
+                if (autoDownload) {
+                    const a = document.createElement("a");
+                    a.href = downloadUrl;
+                    a.download = fileName;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                }
 
                 progressBar.style.width = "100%";
                 progressText.textContent = "100%";
-                addExportLog(`Đã khôi phục và gộp thành công ${validBuffers.length} lô qua SheetJS! Đang tải file...`, "success");
-                recovered = true;
+                addExportLog(`Đã khôi phục và gộp thành công ${validBuffers.length} lô qua SheetJS!`, "success");
+                return { blob, fileName };
             } catch (recoveryErr) {
                 console.error("Khôi phục gộp file thất bại:", recoveryErr);
             }
         }
 
-        if (!recovered) {
-            progressBar.style.width = "0%";
-            progressText.textContent = "0%";
-            addExportLog(`Lỗi kết nối gộp dữ liệu: ${err.message}`, "error");
-        }
+        progressBar.style.width = "0%";
+        progressText.textContent = "0%";
+        addExportLog(`Lỗi kết nối gộp dữ liệu: ${err.message}`, "error");
+        return null;
     } finally {
         exportLoading = false;
         btnStartExport.disabled = false;
@@ -2052,7 +2249,9 @@ btnStartExport.addEventListener("click", async () => {
             menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i> Xuất Excel (Định vị)`;
         }
     }
-});
+}
+
+btnStartExport.addEventListener("click", () => runExportLocalization({ autoDownload: true }));
 
 
 // ==========================================
@@ -2627,6 +2826,13 @@ function initSettingsView() {
 
     if (!tabBtnUsers || !tabBtnDinhvi) return;
 
+    // Ẩn mục 3 (Lịch tự động) với các tài khoản đơn vị (chỉ Admin được cấu hình)
+    const currentUser = JSON.parse(localStorage.getItem("vnpost_user") || "{}");
+    const scheduleCard = document.getElementById("settings-schedule-card");
+    if (scheduleCard) {
+        scheduleCard.style.display = currentUser.role === "admin" ? "block" : "none";
+    }
+
     // Load saved config
     const savedBatchSize = localStorage.getItem("export_batch_size") || "50";
     if (cfgBatchSize) cfgBatchSize.value = savedBatchSize;
@@ -2677,7 +2883,10 @@ function initSettingsView() {
     settingsViewInitialized = true;
 
     tabBtnUsers.addEventListener("click", () => activateTab("users"));
-    tabBtnDinhvi.addEventListener("click", () => activateTab("dinhvi"));
+    tabBtnDinhvi.addEventListener("click", () => {
+        activateTab("dinhvi");
+        loadScheduleConfigUI();
+    });
     if (tabBtnPosConfig) {
         tabBtnPosConfig.addEventListener("click", async () => {
             activateTab("pos");
@@ -2686,9 +2895,164 @@ function initSettingsView() {
         });
     }
 
+    let autoLoctonPollTimer = null;
+
+    const renderAutoLoctonStatus = (status) => {
+        const bar = document.getElementById("auto-locton-status-bar");
+        const runBtn = document.getElementById("btn-run-auto-export-now");
+        if (!bar || !status) return;
+        if (status.is_running) {
+            bar.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> <strong>${status.step || "Đang chạy quy trình tự động..."}</strong>`;
+            if (runBtn) {
+                runBtn.disabled = true;
+                runBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang chạy...`;
+            }
+            if (!autoLoctonPollTimer) {
+                autoLoctonPollTimer = setInterval(loadScheduleConfigUI, 3000);
+            }
+        } else {
+            if (autoLoctonPollTimer) {
+                clearInterval(autoLoctonPollTimer);
+                autoLoctonPollTimer = null;
+            }
+            if (runBtn) {
+                runBtn.disabled = false;
+                runBtn.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;
+            }
+            if (status.last_run_time) {
+                const color = status.last_status === "Lỗi" ? "#dc2626" : "#0f766e";
+                bar.textContent = `Lần chạy gần nhất (${status.last_run_time}): ${status.step || status.last_status}`;
+                bar.style.color = color;
+            } else {
+                bar.textContent = "";
+            }
+        }
+    };
+
+    const renderRecentAutoExports = (items) => {
+        const box = document.getElementById("auto-exports-list");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!Array.isArray(items) || items.length === 0) {
+            const empty = document.createElement("span");
+            empty.className = "text-muted";
+            empty.textContent = "Chưa có kết quả đối soát tự động nào.";
+            box.appendChild(empty);
+            return;
+        }
+        items.slice(0, 10).forEach(item => {
+            const kb = (item.size / 1024).toFixed(1);
+            const row = document.createElement("div");
+            row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--border-subtle, #e2e8f0);flex-wrap:wrap;";
+
+            const info = document.createElement("span");
+            const icon = document.createElement("i");
+            icon.className = "fa-solid fa-file-excel";
+            icon.style.color = "#0f766e";
+            const nameEl = document.createElement("strong");
+            nameEl.textContent = " " + item.filename + " ";
+            const meta = document.createElement("span");
+            meta.className = "text-muted";
+            const st = item.stats;
+            const statsText = st
+                ? ` · Tồn: ${formatNumber(st.hangtonTotal || 0)} | Chưa phát: ${formatNumber(st.bang1Count || 0)} | Khác: ${formatNumber(st.bang2Count || 0)}`
+                : "";
+            meta.textContent = `(${kb} KB · ${item.created_at}${statsText})`;
+            info.append(icon, nameEl, meta);
+
+            const actions = document.createElement("span");
+            actions.style.cssText = "display:inline-flex;gap:6px;";
+
+            if (item.has_result) {
+                const btnView = document.createElement("button");
+                btnView.type = "button";
+                btnView.className = "btn btn-primary btn-sm";
+                btnView.innerHTML = `<i class="fa-solid fa-eye"></i> Xem kết quả`;
+                btnView.addEventListener("click", async () => {
+                    switchView("autolocton");
+                    await loadAutoLoctonView(item.filename);
+                });
+                actions.appendChild(btnView);
+            }
+
+            const btnDl = document.createElement("button");
+            btnDl.type = "button";
+            btnDl.className = "btn btn-secondary btn-sm";
+            btnDl.innerHTML = `<i class="fa-solid fa-download"></i> Tải Excel`;
+            btnDl.addEventListener("click", async () => {
+                try {
+                    const res = await fetch(`/api/auto-exports/download/${encodeURIComponent(item.filename)}`, { headers: getHeaders() });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = item.filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                } catch (err) {
+                    showToast(`Lỗi tải file ${item.filename}: ${err.message}`, "error");
+                }
+            });
+            actions.appendChild(btnDl);
+
+            row.append(info, actions);
+            box.appendChild(row);
+        });
+    };
+
+    const loadScheduleConfigUI = async () => {
+        try {
+            const res = await fetch("/api/schedule-config", { headers: getHeaders() });
+            if (!res.ok) return;
+            const data = await res.json();
+            const crawlInput = document.getElementById("cfg-crawl-times");
+            const expEnabled = document.getElementById("cfg-auto-export-enabled");
+            const expTimes = document.getElementById("cfg-auto-export-times");
+            if (crawlInput && !autoLoctonPollTimer && Array.isArray(data.crawl_times)) crawlInput.value = data.crawl_times.join(", ");
+            if (expEnabled && !autoLoctonPollTimer) expEnabled.checked = !!data.auto_export_enabled;
+            if (expTimes && !autoLoctonPollTimer && Array.isArray(data.auto_export_times)) expTimes.value = data.auto_export_times.join(", ");
+            if (!autoLoctonPollTimer) {
+                const selectedAges = new Set(data.auto_export_loai_ton || []);
+                document.querySelectorAll(".cfg-export-age").forEach(cb => {
+                    cb.checked = selectedAges.has(cb.value);
+                });
+                const defaultDisplayAges = new Set(data.auto_locton_default_ages || []);
+                document.querySelectorAll(".cfg-display-age").forEach(cb => {
+                    cb.checked = defaultDisplayAges.has(cb.value);
+                });
+            }
+            renderAutoLoctonStatus(data.status);
+            renderRecentAutoExports(data.recent_exports || []);
+        } catch (err) {
+            console.warn("Could not load schedule config:", err);
+        }
+    };
+
+    const btnRunAutoExportNow = document.getElementById("btn-run-auto-export-now");
+    if (btnRunAutoExportNow) {
+        btnRunAutoExportNow.addEventListener("click", async () => {
+            btnRunAutoExportNow.disabled = true;
+            btnRunAutoExportNow.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang khởi chạy...`;
+            try {
+                const res = await fetch("/api/auto-exports/run-now", { method: "POST", headers: getHeaders() });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+                renderAutoLoctonStatus(data.status || { is_running: true, step: "Đang khởi chạy..." });
+                showToast(data.message || "Đã bắt đầu chạy quy trình tự động.", "info");
+            } catch (err) {
+                btnRunAutoExportNow.disabled = false;
+                btnRunAutoExportNow.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;
+                showToast(`Không thể chạy tự động: ${err.message}`, "error");
+            }
+        });
+    }
+
     // Handle config submit
     if (frmDinhviConfig) {
-        frmDinhviConfig.addEventListener("submit", (e) => {
+        frmDinhviConfig.addEventListener("submit", async (e) => {
             e.preventDefault();
             const batchSizeVal = parseInt(cfgBatchSize.value) || 50;
             if (batchSizeVal < 1 || batchSizeVal > 500) {
@@ -2741,6 +3105,41 @@ function initSettingsView() {
             // Re-render Pivot Matrix instantly
             if (cachedSummaryData) {
                 renderSummary(cachedSummaryData);
+            }
+
+            // Lưu cấu hình lịch tự động lấy hàng tồn & xuất Excel hằng ngày lên server (chỉ Admin)
+            const submitUser = JSON.parse(localStorage.getItem("vnpost_user") || "{}");
+            const crawlInput = document.getElementById("cfg-crawl-times");
+            const expEnabled = document.getElementById("cfg-auto-export-enabled");
+            const expTimes = document.getElementById("cfg-auto-export-times");
+            if (submitUser.role === "admin" && crawlInput && expEnabled && expTimes) {
+                const parseTimes = (raw) => raw.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
+                const selectedExportAges = Array.from(document.querySelectorAll(".cfg-export-age:checked")).map(cb => cb.value);
+                const selectedDisplayAges = Array.from(document.querySelectorAll(".cfg-display-age:checked")).map(cb => cb.value);
+                try {
+                    const res = await fetch("/api/schedule-config", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", ...getHeaders() },
+                        body: JSON.stringify({
+                            crawl_times: parseTimes(crawlInput.value),
+                            auto_export_enabled: expEnabled.checked,
+                            auto_export_times: parseTimes(expTimes.value),
+                            auto_export_loai_ton: selectedExportAges,
+                            auto_locton_default_ages: selectedDisplayAges
+                        })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                        showToast(`Lỗi lưu lịch tự động: ${data.detail || `HTTP ${res.status}`}`, "error");
+                        return;
+                    }
+                    if (Array.isArray(data.crawl_times)) crawlInput.value = data.crawl_times.join(", ");
+                    if (Array.isArray(data.auto_export_times)) expTimes.value = data.auto_export_times.join(", ");
+                    renderRecentAutoExports(data.recent_exports || []);
+                } catch (err) {
+                    showToast(`Lỗi kết nối khi lưu lịch tự động: ${err.message}`, "error");
+                    return;
+                }
             }
 
             showToast("Lưu thông số hệ thống thành công.", "success");
@@ -3334,8 +3733,8 @@ function initPosConfig() {
 
 let loctonHangtonFile = null;
 let loctonDinhViFile = null;
-let loctonData = { bang1: [], bang2: [], bang3: [] };
-let loctonActiveTab = 3; // 3: Tổng hợp BC, 1: Chưa phát, 2: Đã giao/thu tiền
+let loctonData = { bang1: [], bang2: [], bang3: [], bang4: [] };
+let loctonActiveTab = 3; // 3: Tổng hợp BC, 1: Chưa phát, 2: Đã giao/thu tiền, 4: Theo bưu tá
 let loctonSearchText = "";
 let loctonFilterBC = "";
 let loctonFilterTGT = "";
@@ -3346,9 +3745,83 @@ let loctonPageSize = 50;
 let loctonSortState = {
     1: { col: null, dir: 'desc' },
     2: { col: null, dir: 'desc' },
-    3: { col: 'Tổng tồn', dir: 'desc' }
+    3: { col: 'Tổng tồn', dir: 'desc' },
+    4: { col: 'Tổng tồn', dir: 'desc' }
 };
+
+function buildLoctonPostmanSummary(bang1Rows) {
+    const map = new Map();
+    (bang1Rows || []).forEach(r => {
+        const maBC = String(r["Mã BC phát"] || r["Mã bưu cục"] || r["Mã BC"] || "").trim();
+        const tenBC = String(r["Tên BC phát"] || r["Bưu cục Phát"] || r["Tên bưu cục"] || "").trim();
+        const rawBuuTa = String(r["Bưu tá phát"] || r["Bưu tá"] || r["Người ký nhận"] || "").trim();
+        const buuTa = rawBuuTa || "(Chưa gán bưu tá)";
+        const key = `${maBC}||${buuTa.toLowerCase()}`;
+
+        if (!map.has(key)) {
+            map.set(key, {
+                "Bưu tá phát": buuTa,
+                "Mã bưu cục": maBC,
+                "Bưu cục Phát": tenBC,
+                "SL Tồn 3N": 0, "Tiền COD 3N": 0,
+                "SL Tồn 5N": 0, "Tiền COD 5N": 0,
+                "SL Tồn 7N": 0, "Tiền COD 7N": 0,
+                "SL Tồn 14N": 0, "Tiền COD 14N": 0,
+                "Tổng tồn": 0, "Tổng tiền COD": 0
+            });
+        }
+        const entry = map.get(key);
+        const cod = Number(r["Tiền COD"] !== undefined ? r["Tiền COD"] : (r["COD"] || 0)) || 0;
+        const tgt = String(r["Thời gian tồn"] || "").toLowerCase();
+
+        entry["Tổng tồn"] += 1;
+        entry["Tổng tiền COD"] += cod;
+
+        if (tgt.includes("14")) {
+            entry["SL Tồn 14N"] += 1;
+            entry["Tiền COD 14N"] += cod;
+        } else if (tgt.includes("7")) {
+            entry["SL Tồn 7N"] += 1;
+            entry["Tiền COD 7N"] += cod;
+        } else if (tgt.includes("5")) {
+            entry["SL Tồn 5N"] += 1;
+            entry["Tiền COD 5N"] += cod;
+        } else if (tgt.includes("3")) {
+            entry["SL Tồn 3N"] += 1;
+            entry["Tiền COD 3N"] += cod;
+        }
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+        (b["Tổng tồn"] - a["Tổng tồn"]) || (b["Tổng tiền COD"] - a["Tổng tiền COD"])
+    );
+}
 let isLoctonInitialized = false;
+
+function setLoctonFiles(hangtonFile, dinhViFile) {
+    const labelHangton = document.getElementById("label-locton-hangton");
+    const badgeHangton = document.getElementById("badge-locton-hangton");
+    const labelDinhVi = document.getElementById("label-locton-dinhvi");
+    const badgeDinhVi = document.getElementById("badge-locton-dinhvi");
+
+    if (hangtonFile) {
+        loctonHangtonFile = hangtonFile;
+        if (labelHangton) labelHangton.textContent = hangtonFile.name;
+        if (badgeHangton) {
+            badgeHangton.textContent = `${(hangtonFile.size / (1024 * 1024)).toFixed(2)} MB`;
+            badgeHangton.style.display = "inline-block";
+        }
+    }
+    if (dinhViFile) {
+        loctonDinhViFile = dinhViFile;
+        if (labelDinhVi) labelDinhVi.textContent = dinhViFile.name;
+        if (badgeDinhVi) {
+            badgeDinhVi.textContent = `${(dinhViFile.size / (1024 * 1024)).toFixed(2)} MB`;
+            badgeDinhVi.style.display = "inline-block";
+        }
+    }
+    hideLoctonAlert();
+}
 
 function initLoctonView() {
     if (isLoctonInitialized) return;
@@ -3432,7 +3905,7 @@ function initLoctonView() {
     }
 
     // Tab buttons
-    [1, 2, 3].forEach(tabNum => {
+    [1, 2, 3, 4].forEach(tabNum => {
         const tabBtn = document.getElementById(`tab-locton-${tabNum}`);
         if (tabBtn) {
             tabBtn.addEventListener("click", () => {
@@ -3652,7 +4125,10 @@ function sortLoctonDisplayRows(rows, tab, sortState) {
         'cod', 'tl', 'SL Tồn 3N', 'Tiền COD 3N', 'SL Tồn 5N', 'Tiền COD 5N',
         'SL Tồn 7N', 'Tiền COD 7N', 'SL Tồn 14N', 'Tiền COD 14N', 'Tổng tồn', 'Tổng tiền COD'
     ]);
-    const isTotalRowFn = r => String(r['Mã BC']).includes('TOÀN TỈNH') || r['Mã BC'] === 'TONG' || r['Mã BC'] === '67';
+    const isTotalRowFn = r => {
+        const bc = String(r['Mã BC'] || r['Mã bưu cục'] || '');
+        return bc.includes('TOÀN TỈNH') || bc === 'TONG' || bc === '67';
+    };
 
     const compare = (a, b) => {
         const va = getLoctonSortValue(a, col);
@@ -4436,55 +4912,7 @@ async function handleLoctonProcess() {
             await sleep(400);
         }
 
-        loctonData = {
-            bang1: sortLoctonRows(result.bang1 || []),
-            bang2: sortLoctonRows(result.bang2 || []),
-            bang3: result.bang3 || []
-        };
-        const stats = result.stats || {};
-
-        // Update KPI values
-        const kpiTotal = document.getElementById("locton-kpi-total");
-        const kpiB1 = document.getElementById("locton-kpi-bang1");
-        const kpiB2 = document.getElementById("locton-kpi-bang2");
-        const kpiB3 = document.getElementById("locton-kpi-bang3");
-
-        if (kpiTotal) kpiTotal.textContent = formatNumber(stats.hangtonTotal || 0);
-        if (kpiB1) kpiB1.textContent = formatNumber(stats.bang1Count || 0);
-        if (kpiB2) kpiB2.textContent = formatNumber(stats.bang2Count || 0);
-        if (kpiB3) kpiB3.textContent = formatNumber(stats.bang3Count || 0);
-
-        // Update tab badges
-        const countTab1 = document.getElementById("locton-count-tab1");
-        const countTab2 = document.getElementById("locton-count-tab2");
-        const countTab3 = document.getElementById("locton-count-tab3");
-
-        if (countTab1) countTab1.textContent = formatNumber(loctonData.bang1.length);
-        if (countTab2) countTab2.textContent = formatNumber(loctonData.bang2.length);
-        if (countTab3) countTab3.textContent = formatNumber(loctonData.bang3.length);
-
-        // Ẩn thanh progress và kích hoạt animation fade-in xuất hiện kết quả
-        if (procCard) procCard.style.display = "none";
-
-        if (kpiSec) {
-            kpiSec.classList.remove("locton-fade-in");
-            void kpiSec.offsetWidth; // Trigger reflow
-            kpiSec.classList.add("locton-fade-in");
-            kpiSec.style.display = "grid";
-        }
-
-        if (tblCard) {
-            tblCard.classList.remove("locton-fade-in");
-            void tblCard.offsetWidth; // Trigger reflow
-            tblCard.classList.add("locton-fade-in");
-            tblCard.style.display = "block";
-        }
-
-        const btnExp = document.getElementById("btn-locton-export-excel");
-        if (btnExp) btnExp.style.display = "inline-flex";
-
-        showToast("Lọc và đối soát dữ liệu thành công!", "success");
-        setLoctonTab(3); // Mặc định mở Bảng 3
+        displayLoctonResult(result, "Lọc và đối soát dữ liệu thành công!");
     } catch (err) {
         console.error("Lỗi lọc tồn:", err);
         showLoctonAlert("Lỗi: " + err.message, "danger");
@@ -4498,11 +4926,68 @@ async function handleLoctonProcess() {
     }
 }
 
+function displayLoctonResult(result, toastMessage) {
+    const kpiSec = document.getElementById("locton-kpis");
+    const tblCard = document.getElementById("locton-table-card");
+    const procCard = document.getElementById("locton-processing-card");
+
+    const sortedBang1 = sortLoctonRows(result.bang1 || []);
+    loctonData = {
+        bang1: sortedBang1,
+        bang2: sortLoctonRows(result.bang2 || []),
+        bang3: result.bang3 || [],
+        bang4: buildLoctonPostmanSummary(sortedBang1)
+    };
+    const stats = result.stats || {};
+
+    const kpiTotal = document.getElementById("locton-kpi-total");
+    const kpiB1 = document.getElementById("locton-kpi-bang1");
+    const kpiB2 = document.getElementById("locton-kpi-bang2");
+    const kpiB3 = document.getElementById("locton-kpi-bang3");
+
+    if (kpiTotal) kpiTotal.textContent = formatNumber(stats.hangtonTotal || 0);
+    if (kpiB1) kpiB1.textContent = formatNumber(stats.bang1Count || 0);
+    if (kpiB2) kpiB2.textContent = formatNumber(stats.bang2Count || 0);
+    if (kpiB3) kpiB3.textContent = formatNumber(stats.bang3Count || 0);
+
+    const countTab1 = document.getElementById("locton-count-tab1");
+    const countTab2 = document.getElementById("locton-count-tab2");
+    const countTab3 = document.getElementById("locton-count-tab3");
+    const countTab4 = document.getElementById("locton-count-tab4");
+
+    if (countTab1) countTab1.textContent = formatNumber(loctonData.bang1.length);
+    if (countTab2) countTab2.textContent = formatNumber(loctonData.bang2.length);
+    if (countTab3) countTab3.textContent = formatNumber(loctonData.bang3.length);
+    if (countTab4) countTab4.textContent = formatNumber(loctonData.bang4.length);
+
+    if (procCard) procCard.style.display = "none";
+
+    if (kpiSec) {
+        kpiSec.classList.remove("locton-fade-in");
+        void kpiSec.offsetWidth;
+        kpiSec.classList.add("locton-fade-in");
+        kpiSec.style.display = "grid";
+    }
+
+    if (tblCard) {
+        tblCard.classList.remove("locton-fade-in");
+        void tblCard.offsetWidth;
+        tblCard.classList.add("locton-fade-in");
+        tblCard.style.display = "block";
+    }
+
+    const btnExp = document.getElementById("btn-locton-export-excel");
+    if (btnExp) btnExp.style.display = "inline-flex";
+
+    if (toastMessage) showToast(toastMessage, "success");
+    setLoctonTab(3);
+}
+
 function setLoctonTab(tabNum) {
     loctonActiveTab = tabNum;
     loctonCurrentPage = 1;
 
-    [1, 2, 3].forEach(n => {
+    [1, 2, 3, 4].forEach(n => {
         const btn = document.getElementById(`tab-locton-${n}`);
         if (btn) btn.classList.toggle("active", n === tabNum);
     });
@@ -4510,6 +4995,7 @@ function setLoctonTab(tabNum) {
     let currentSource = [];
     if (loctonActiveTab === 1) currentSource = loctonData.bang1 || [];
     else if (loctonActiveTab === 2) currentSource = loctonData.bang2 || [];
+    else if (loctonActiveTab === 4) currentSource = loctonData.bang4 || [];
     else currentSource = loctonData.bang3 || [];
 
     populateLoctonFilters(currentSource);
@@ -4524,6 +5010,7 @@ function renderLoctonTable() {
     let sourceList = [];
     if (loctonActiveTab === 1) sourceList = loctonData.bang1 || [];
     else if (loctonActiveTab === 2) sourceList = loctonData.bang2 || [];
+    else if (loctonActiveTab === 4) sourceList = loctonData.bang4 || [];
     else sourceList = loctonData.bang3 || [];
 
     // Lọc theo các tiêu chí (Bưu cục phát, Thời gian tồn, Trạng thái, Tiền COD, Tìm nhanh)
@@ -4609,10 +5096,13 @@ function renderLoctonTable() {
     if (btnPrev) btnPrev.disabled = loctonCurrentPage <= 1;
     if (btnNext) btnNext.disabled = loctonCurrentPage >= totalPages;
 
+    renderLoctonTableInto(thead, tbody, loctonActiveTab, pageRows, startIdx, loctonSortState[loctonActiveTab]);
+}
+
+function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeSortState) {
     const renderSortTh = (label, col, type = 'text', cls = '', style = '') => {
-        const st = loctonSortState[loctonActiveTab];
-        const isActive = st && st.col === col;
-        const icon = isActive ? (st.dir === 'asc' ? 'fa-sort-up' : 'fa-sort-down') : 'fa-sort';
+        const isActive = activeSortState && activeSortState.col === col;
+        const icon = isActive ? (activeSortState.dir === 'asc' ? 'fa-sort-up' : 'fa-sort-down') : 'fa-sort';
         const activeStyle = isActive ? 'opacity: 1; color: var(--accent-emerald);' : '';
         const classAttr = cls ? `sortable ${cls}` : 'sortable';
         const styleAttr = style ? ` style="${style}"` : '';
@@ -4620,12 +5110,12 @@ function renderLoctonTable() {
     };
 
     // Render Headers & Rows theo Tab
-    if (loctonActiveTab === 3) {
+    if (tabNum === 3) {
         thead.innerHTML = `
             <tr>
                 <th style="width: 50px;" class="text-center">STT</th>
-                ${renderSortTh('Mã BC', 'Mã BC', 'text', '', 'width: 100px;')}
-                ${renderSortTh('Tên bưu cục', 'Tên bưu cục', 'text')}
+                ${renderSortTh('Mã BC', 'ma_bc', 'text', '', 'width: 100px;')}
+                ${renderSortTh('Tên bưu cục', 'ten_bc', 'text')}
                 ${renderSortTh('SL 3N', 'SL Tồn 3N', 'number', 'text-right')}
                 ${renderSortTh('Tiền COD 3N', 'Tiền COD 3N', 'number', 'text-right')}
                 ${renderSortTh('SL 5N', 'SL Tồn 5N', 'number', 'text-right')}
@@ -4645,13 +5135,15 @@ function renderLoctonTable() {
         }
 
         tbody.innerHTML = pageRows.map((r, idx) => {
-            const isTotalRow = String(r["Mã BC"]).includes("TOÀN TỈNH") || r["Mã BC"] === "TONG" || r["Mã BC"] === "67";
+            const maBc = r["Mã BC"] || r["Mã bưu cục"] || "";
+            const tenBc = r["Tên bưu cục"] || r["Bưu cục Phát"] || "";
+            const isTotalRow = String(maBc).includes("TOÀN TỈNH") || maBc === "TONG" || maBc === "67";
             const rowClass = isTotalRow ? 'style="font-weight: 700; background: var(--accent-emerald-light); color: var(--accent-emerald);"' : '';
             return `
                 <tr ${rowClass}>
                     <td class="text-center">${isTotalRow ? "★" : startIdx + idx + 1}</td>
-                    <td><strong>${r["Mã BC"] || ""}</strong></td>
-                    <td>${r["Tên bưu cục"] || ""}</td>
+                    <td><strong>${maBc}</strong></td>
+                    <td>${tenBc}</td>
                     <td class="text-right">${formatNumber(r["SL Tồn 3N"] || 0)}</td>
                     <td class="text-right">${formatCurrency(r["Tiền COD 3N"] || 0)}</td>
                     <td class="text-right">${formatNumber(r["SL Tồn 5N"] || 0)}</td>
@@ -4665,6 +5157,50 @@ function renderLoctonTable() {
                 </tr>
             `;
         }).join("");
+    } else if (tabNum === 4) {
+        // Bảng 4: Tổng hợp theo tên bưu tá
+        thead.innerHTML = `
+            <tr>
+                <th style="width: 50px;" class="text-center">STT</th>
+                ${renderSortTh('Bưu tá phát', 'buu_ta', 'text')}
+                ${renderSortTh('Mã BC', 'ma_bc', 'text', '', 'width: 95px;')}
+                ${renderSortTh('Tên bưu cục', 'ten_bc', 'text')}
+                ${renderSortTh('SL 3N', 'SL Tồn 3N', 'number', 'text-right')}
+                ${renderSortTh('Tiền COD 3N', 'Tiền COD 3N', 'number', 'text-right')}
+                ${renderSortTh('SL 5N', 'SL Tồn 5N', 'number', 'text-right')}
+                ${renderSortTh('Tiền COD 5N', 'Tiền COD 5N', 'number', 'text-right')}
+                ${renderSortTh('SL 7N', 'SL Tồn 7N', 'number', 'text-right')}
+                ${renderSortTh('Tiền COD 7N', 'Tiền COD 7N', 'number', 'text-right')}
+                ${renderSortTh('SL 14N', 'SL Tồn 14N', 'number', 'text-right')}
+                ${renderSortTh('Tiền COD 14N', 'Tiền COD 14N', 'number', 'text-right')}
+                ${renderSortTh('Tổng tồn', 'Tổng tồn', 'number', 'text-right', 'color: var(--accent-emerald); font-weight: 700;')}
+                ${renderSortTh('Tổng COD', 'Tổng tiền COD', 'number', 'text-right', 'color: var(--accent-emerald); font-weight: 700;')}
+            </tr>
+        `;
+
+        if (pageRows.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="14" class="text-center text-muted" style="padding: 24px;">Không có dữ liệu khớp bộ lọc</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = pageRows.map((r, idx) => `
+            <tr>
+                <td class="text-center">${startIdx + idx + 1}</td>
+                <td><strong>${r["Bưu tá phát"] || "(Chưa gán bưu tá)"}</strong></td>
+                <td>${r["Mã bưu cục"] || ""}</td>
+                <td>${r["Bưu cục Phát"] || ""}</td>
+                <td class="text-right">${formatNumber(r["SL Tồn 3N"] || 0)}</td>
+                <td class="text-right">${formatCurrency(r["Tiền COD 3N"] || 0)}</td>
+                <td class="text-right">${formatNumber(r["SL Tồn 5N"] || 0)}</td>
+                <td class="text-right">${formatCurrency(r["Tiền COD 5N"] || 0)}</td>
+                <td class="text-right">${formatNumber(r["SL Tồn 7N"] || 0)}</td>
+                <td class="text-right">${formatCurrency(r["Tiền COD 7N"] || 0)}</td>
+                <td class="text-right">${formatNumber(r["SL Tồn 14N"] || 0)}</td>
+                <td class="text-right">${formatCurrency(r["Tiền COD 14N"] || 0)}</td>
+                <td class="text-right" style="font-weight: 700; color: var(--accent-emerald);">${formatNumber(r["Tổng tồn"] || 0)}</td>
+                <td class="text-right" style="font-weight: 700; color: var(--accent-emerald);">${formatCurrency(r["Tổng tiền COD"] || 0)}</td>
+            </tr>
+        `).join("");
     } else {
         // Bảng 1 hoặc Bảng 2
         thead.innerHTML = `
@@ -4690,8 +5226,8 @@ function renderLoctonTable() {
         }
 
         tbody.innerHTML = pageRows.map((r, idx) => {
-            const statusBadgeClass = loctonActiveTab === 2 
-                ? "background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);" 
+            const statusBadgeClass = tabNum === 2
+                ? "background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);"
                 : "background: rgba(245, 158, 11, 0.15); color: #d97706;";
             return `
                 <tr>
@@ -4711,6 +5247,684 @@ function renderLoctonTable() {
             `;
         }).join("");
     }
+}
+
+// ==========================================
+// --- MODULE: LỌC TỒN TỰ ĐỘNG (AUTOLOCTON) ---
+// ==========================================
+
+let isAutoLoctonInitialized = false;
+let autoLoctonViewPollTimer = null;
+let autoLoctonCurrentFile = "";
+let autoLoctonData = { bang1: [], bang2: [], bang3: [], bang4: [] };
+let autoLoctonActiveTab = 3;
+let autoLoctonSearchText = "";
+let autoLoctonFilterBC = "";
+let autoLoctonFilterTGT = "";
+let autoLoctonFilterStatus = "";
+let autoLoctonFilterCOD = "";
+let autoLoctonCurrentPage = 1;
+let autoLoctonPageSize = 50;
+let autoLoctonSortState = {
+    1: { col: null, dir: "desc" },
+    2: { col: null, dir: "desc" },
+    3: { col: null, dir: "desc" },
+    4: { col: null, dir: "desc" }
+};
+
+function initAutoLoctonView() {
+    if (isAutoLoctonInitialized) return;
+    isAutoLoctonInitialized = true;
+
+    const btnRun = document.getElementById("btn-autolocton-run-now");
+    if (btnRun) {
+        btnRun.addEventListener("click", async () => {
+            btnRun.disabled = true;
+            btnRun.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang khởi chạy...`;
+            try {
+                const res = await fetch("/api/auto-exports/run-now", { method: "POST", headers: getHeaders() });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+                showToast(data.message || "Đã bắt đầu chạy lọc tồn tự động.", "info");
+                loadAutoLoctonView();
+            } catch (err) {
+                btnRun.disabled = false;
+                btnRun.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;
+                showToast(`Không thể chạy tự động: ${err.message}`, "error");
+            }
+        });
+    }
+
+    const btnRefresh = document.getElementById("btn-autolocton-refresh");
+    if (btnRefresh) btnRefresh.addEventListener("click", () => loadAutoLoctonView(autoLoctonCurrentFile));
+
+    const btnDownload = document.getElementById("btn-autolocton-download");
+    if (btnDownload) {
+        btnDownload.addEventListener("click", async () => {
+            if (!autoLoctonCurrentFile) return;
+            try {
+                const res = await fetch(`/api/auto-exports/download/${encodeURIComponent(autoLoctonCurrentFile)}`, { headers: getHeaders() });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = autoLoctonCurrentFile;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+            } catch (err) {
+                showToast(`Lỗi tải file: ${err.message}`, "error");
+            }
+        });
+    }
+
+    const histToggle = document.getElementById("btn-autolocton-history-toggle");
+    const histMenu = document.getElementById("autolocton-history-menu");
+    const histPicker = document.getElementById("autolocton-history-picker");
+    if (histToggle && histMenu) {
+        histToggle.addEventListener("click", (e) => {
+            e.stopPropagation();
+            histMenu.style.display = histMenu.style.display === "block" ? "none" : "block";
+        });
+        document.addEventListener("click", (e) => {
+            if (histPicker && !histPicker.contains(e.target)) {
+                histMenu.style.display = "none";
+            }
+        });
+    }
+
+    [3, 1, 2, 4].forEach(tabNum => {
+        const btn = document.getElementById(`tab-autolocton-${tabNum}`);
+        if (btn) {
+            btn.addEventListener("click", () => {
+                autoLoctonActiveTab = tabNum;
+                autoLoctonCurrentPage = 1;
+                [1, 2, 3, 4].forEach(n => {
+                    const b = document.getElementById(`tab-autolocton-${n}`);
+                    if (b) b.classList.toggle("active", n === tabNum);
+                });
+                populateAutoLoctonFilters();
+                renderAutoLoctonTable();
+            });
+        }
+    });
+
+    const filterBC = document.getElementById("autolocton-filter-bc");
+    if (filterBC) {
+        filterBC.addEventListener("change", (e) => {
+            autoLoctonFilterBC = (e.target.value || "").trim();
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+    const filterTGT = document.getElementById("autolocton-filter-tgt");
+    if (filterTGT) {
+        filterTGT.addEventListener("change", (e) => {
+            autoLoctonFilterTGT = (e.target.value || "").trim();
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+    const filterStatus = document.getElementById("autolocton-filter-status");
+    if (filterStatus) {
+        filterStatus.addEventListener("change", (e) => {
+            autoLoctonFilterStatus = (e.target.value || "").trim();
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+    const filterCOD = document.getElementById("autolocton-filter-cod");
+    if (filterCOD) {
+        filterCOD.addEventListener("change", (e) => {
+            autoLoctonFilterCOD = (e.target.value || "").trim();
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+
+    const searchInput = document.getElementById("autolocton-search-input");
+    if (searchInput) {
+        searchInput.addEventListener("input", (e) => {
+            autoLoctonSearchText = (e.target.value || "").trim().toLowerCase();
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+
+    const btnResetFilters = document.getElementById("btn-autolocton-reset-filters");
+    if (btnResetFilters) {
+        btnResetFilters.addEventListener("click", () => {
+            autoLoctonFilterBC = "";
+            autoLoctonFilterTGT = "";
+            autoLoctonFilterStatus = "";
+            autoLoctonFilterCOD = "";
+            autoLoctonSearchText = "";
+            if (filterBC) filterBC.value = "";
+            if (filterTGT) filterTGT.value = "";
+            if (filterStatus) filterStatus.value = "";
+            if (filterCOD) filterCOD.value = "";
+            if (searchInput) searchInput.value = "";
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+
+    const pageSizeSel = document.getElementById("autolocton-page-size");
+    if (pageSizeSel) {
+        pageSizeSel.addEventListener("change", (e) => {
+            autoLoctonPageSize = parseInt(e.target.value, 10) || 50;
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+
+    const btnPrev = document.getElementById("btn-autolocton-prev");
+    const btnNext = document.getElementById("btn-autolocton-next");
+    if (btnPrev) btnPrev.addEventListener("click", () => { if (autoLoctonCurrentPage > 1) { autoLoctonCurrentPage--; renderAutoLoctonTable(); } });
+    if (btnNext) btnNext.addEventListener("click", () => { autoLoctonCurrentPage++; renderAutoLoctonTable(); });
+
+    const thead = document.getElementById("autolocton-thead");
+    if (thead) {
+        thead.addEventListener("click", (e) => {
+            const th = e.target.closest("th.sortable[data-sort-col]");
+            if (!th) return;
+            const col = th.dataset.sortCol;
+            const type = th.dataset.sortType || "text";
+            const st = autoLoctonSortState[autoLoctonActiveTab];
+            if (st.col === col) st.dir = st.dir === "asc" ? "desc" : "asc";
+            else {
+                st.col = col;
+                st.dir = (type === "number" || type === "age" || type === "date") ? "desc" : "asc";
+            }
+            autoLoctonCurrentPage = 1;
+            renderAutoLoctonTable();
+        });
+    }
+}
+
+function formatVnReconcileDateTime(raw) {
+    if (!raw) return "";
+    const m = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+        const datePart = `${m[3]}/${m[2]}/${m[1]}`;
+        const timePart = m[4] ? `${m[4]}:${m[5]}${m[6] ? `:${m[6]}` : ""}` : "";
+        return timePart ? `Ngày ${datePart} lúc ${timePart}` : `Ngày ${datePart}`;
+    }
+    return String(raw);
+}
+
+let autoLoctonMetaMap = new Map();
+
+async function loadAutoLoctonView(preferredFilename = "") {
+    const statusBar = document.getElementById("autolocton-status-summary");
+    const histSelect = document.getElementById("autolocton-history-select");
+    const btnRun = document.getElementById("btn-autolocton-run-now");
+    const btnDownload = document.getElementById("btn-autolocton-download");
+    const emptyText = document.getElementById("autolocton-empty-text");
+
+    // Chỉ hiển thị nút Chạy tự động ngay cho Admin; tất cả tài khoản đều xem & tải dữ liệu lọc tự động
+    const currentUser = JSON.parse(localStorage.getItem("vnpost_user") || "{}");
+    const isAdmin = currentUser.role === "admin";
+    if (btnRun) btnRun.style.display = isAdmin ? "inline-flex" : "none";
+    if (emptyText && !isAdmin) {
+        emptyText.textContent = "Chưa có kết quả lọc tồn tự động nào từ hệ thống.";
+    }
+
+    try {
+        const res = await fetch("/api/schedule-config", { headers: getHeaders() });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        const st = data.status || {};
+        if (statusBar) {
+            if (st.is_running) {
+                statusBar.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> <strong>${st.step || "Đang chạy lọc tồn tự động..."}</strong>`;
+                if (btnRun) {
+                    btnRun.disabled = true;
+                    btnRun.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Đang chạy...`;
+                }
+                if (!autoLoctonViewPollTimer) {
+                    autoLoctonViewPollTimer = setInterval(() => {
+                        if (activeView === "autolocton") loadAutoLoctonView();
+                        else {
+                            clearInterval(autoLoctonViewPollTimer);
+                            autoLoctonViewPollTimer = null;
+                        }
+                    }, 3000);
+                }
+            } else {
+                if (autoLoctonViewPollTimer) {
+                    clearInterval(autoLoctonViewPollTimer);
+                    autoLoctonViewPollTimer = null;
+                }
+                if (btnRun) {
+                    btnRun.disabled = false;
+                    btnRun.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;
+                }
+                const getNextScheduleText = (times) => {
+                    const parsed = (times || [])
+                        .map(t => {
+                            const m = String(t).trim().match(/^(\d{1,2}):(\d{2})$/);
+                            return m ? { h: parseInt(m[1], 10), m: parseInt(m[2], 10), label: `${m[1].padStart(2, "0")}:${m[2]}` } : null;
+                        })
+                        .filter(Boolean)
+                        .sort((a, b) => (a.h * 60 + a.m) - (b.h * 60 + b.m));
+                    if (parsed.length === 0) return "Chưa đặt giờ";
+                    const now = new Date();
+                    const nowMins = now.getHours() * 60 + now.getMinutes();
+                    const upcomingToday = parsed.find(t => (t.h * 60 + t.m) > nowMins);
+                    const targetDate = new Date(now);
+                    let picked = upcomingToday;
+                    let dayLabel = "Hôm nay";
+                    if (!picked) {
+                        picked = parsed[0];
+                        targetDate.setDate(targetDate.getDate() + 1);
+                        dayLabel = "Ngày mai";
+                    }
+                    const dd = String(targetDate.getDate()).padStart(2, "0");
+                    const mm = String(targetDate.getMonth() + 1).padStart(2, "0");
+                    const yyyy = targetDate.getFullYear();
+                    return `${picked.label} (${dayLabel}, ${dd}/${mm}/${yyyy})`;
+                };
+
+                const schedTxt = data.auto_export_enabled
+                    ? getNextScheduleText(data.auto_export_times)
+                    : "Đang tắt";
+                statusBar.textContent = schedTxt;
+            }
+        }
+
+        const results = (data.recent_exports || []).filter(item => item.has_result);
+        autoLoctonMetaMap = new Map(results.map(item => [item.filename, item]));
+        autoLoctonDefaultDisplayAges = Array.isArray(data.auto_locton_default_ages) ? data.auto_locton_default_ages : [];
+
+        const histBtnLabel = document.getElementById("autolocton-history-btn-label");
+        const histMenu = document.getElementById("autolocton-history-menu");
+
+        const renderHistoryMenu = (activeFilename) => {
+            if (!histMenu) return;
+            histMenu.innerHTML = "";
+            if (results.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "text-muted";
+                empty.style.cssText = "padding: 10px 12px; font-size: 13px;";
+                empty.textContent = "Chưa có bản đối soát tự động nào.";
+                histMenu.appendChild(empty);
+                return;
+            }
+            results.forEach(item => {
+                const isActive = item.filename === activeFilename;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:8px 10px;border:none;border-radius:6px;cursor:pointer;font-size:13px;background:${isActive ? "var(--accent-emerald-light, #ecfdf5)" : "transparent"};color:${isActive ? "var(--accent-emerald, #059669)" : "var(--text-primary, #0f172a)"};font-weight:${isActive ? "600" : "400"};`;
+                const s = item.stats || {};
+                const left = document.createElement("span");
+                left.textContent = formatVnReconcileDateTime(item.created_at);
+                const right = document.createElement("span");
+                right.className = "text-muted";
+                right.style.fontSize = "12px";
+                right.textContent = `Tồn: ${formatNumber(s.bang1Count || 0)}`;
+                btn.append(left, right);
+                btn.addEventListener("click", async () => {
+                    histMenu.style.display = "none";
+                    await loadAutoLoctonResultFile(item.filename);
+                    renderHistoryMenu(item.filename);
+                });
+                histMenu.appendChild(btn);
+            });
+        };
+
+        if (results.length === 0) {
+            autoLoctonCurrentFile = "";
+            if (histBtnLabel) histBtnLabel.textContent = "Chưa có bản đối soát";
+            renderHistoryMenu("");
+            if (btnDownload) btnDownload.style.display = "none";
+            const kpis = document.getElementById("autolocton-kpis");
+            const tblCard = document.getElementById("autolocton-table-card");
+            const emptyCard = document.getElementById("autolocton-empty-card");
+            if (kpis) kpis.style.display = "none";
+            if (tblCard) tblCard.style.display = "none";
+            if (emptyCard) emptyCard.style.display = "block";
+            return;
+        }
+
+        const targetFile = (preferredFilename && results.some(r => r.filename === preferredFilename))
+            ? preferredFilename
+            : (autoLoctonCurrentFile && results.some(r => r.filename === autoLoctonCurrentFile) ? autoLoctonCurrentFile : results[0].filename);
+
+        const targetMeta = autoLoctonMetaMap.get(targetFile);
+        if (histBtnLabel && targetMeta) {
+            histBtnLabel.textContent = formatVnReconcileDateTime(targetMeta.created_at);
+        }
+        renderHistoryMenu(targetFile);
+        if (targetFile !== autoLoctonCurrentFile || (autoLoctonData.bang3 || []).length === 0) {
+            await loadAutoLoctonResultFile(targetFile);
+        }
+    } catch (err) {
+        if (statusBar) statusBar.textContent = `Lỗi tải dữ liệu lọc tồn tự động: ${err.message}`;
+    }
+}
+
+const AUTOLOCTON_AGE_BUCKETS = [
+    "<1 ngày", "≥1 ngày", "≥1.5 ngày", "≥2 ngày", "≥3 ngày",
+    "≥4 ngày", "≥5 ngày", "≥7 ngày", "≥14 ngày"
+];
+
+let autoLoctonRawPayload = null;
+let autoLoctonSelectedAges = new Set();
+let autoLoctonAvailableAges = new Set();
+let autoLoctonDefaultDisplayAges = [];
+
+function buildLoctonBcSummary(bang1Rows) {
+    const map = new Map();
+    const total = {
+        "Mã bưu cục": "67",
+        "Bưu cục Phát": "Lâm Đồng",
+        "SL Tồn 3N": 0, "Tiền COD 3N": 0,
+        "SL Tồn 5N": 0, "Tiền COD 5N": 0,
+        "SL Tồn 7N": 0, "Tiền COD 7N": 0,
+        "SL Tồn 14N": 0, "Tiền COD 14N": 0,
+        "Tổng tồn": 0, "Tổng tiền COD": 0
+    };
+
+    (bang1Rows || []).forEach(r => {
+        const maBC = String(r["Mã BC phát"] || r["Mã bưu cục"] || r["Mã BC"] || "").trim();
+        const tenBC = String(r["Tên BC phát"] || r["Bưu cục Phát"] || r["Tên bưu cục"] || "").trim();
+        if (!maBC || LOCTON_EXCLUDE_BC.has(maBC)) return;
+
+        if (!map.has(maBC)) {
+            map.set(maBC, {
+                "Mã bưu cục": maBC,
+                "Bưu cục Phát": tenBC,
+                "SL Tồn 3N": 0, "Tiền COD 3N": 0,
+                "SL Tồn 5N": 0, "Tiền COD 5N": 0,
+                "SL Tồn 7N": 0, "Tiền COD 7N": 0,
+                "SL Tồn 14N": 0, "Tiền COD 14N": 0,
+                "Tổng tồn": 0, "Tổng tiền COD": 0
+            });
+        }
+        const entry = map.get(maBC);
+        const cod = Number(r["Tiền COD"] !== undefined ? r["Tiền COD"] : (r["COD"] || 0)) || 0;
+        const tgt = String(r["Thời gian tồn"] || "").toLowerCase();
+
+        entry["Tổng tồn"] += 1;
+        entry["Tổng tiền COD"] += cod;
+        total["Tổng tồn"] += 1;
+        total["Tổng tiền COD"] += cod;
+
+        if (tgt.includes("14")) {
+            entry["SL Tồn 14N"] += 1; entry["Tiền COD 14N"] += cod;
+            total["SL Tồn 14N"] += 1; total["Tiền COD 14N"] += cod;
+        } else if (tgt.includes("7")) {
+            entry["SL Tồn 7N"] += 1; entry["Tiền COD 7N"] += cod;
+            total["SL Tồn 7N"] += 1; total["Tiền COD 7N"] += cod;
+        } else if (tgt.includes("5")) {
+            entry["SL Tồn 5N"] += 1; entry["Tiền COD 5N"] += cod;
+            total["SL Tồn 5N"] += 1; total["Tiền COD 5N"] += cod;
+        } else if (tgt.includes("3")) {
+            entry["SL Tồn 3N"] += 1; entry["Tiền COD 3N"] += cod;
+            total["SL Tồn 3N"] += 1; total["Tiền COD 3N"] += cod;
+        }
+    });
+
+    const rows = Array.from(map.values()).sort((a, b) =>
+        a["Mã bưu cục"].localeCompare(b["Mã bưu cục"], undefined, { numeric: true })
+    );
+    return rows.length > 0 ? [total, ...rows] : [];
+}
+
+function renderAutoLoctonAgeCheckboxes() {
+    const rowEl = document.getElementById("autolocton-age-filter-row");
+    const box = document.getElementById("autolocton-age-checkboxes");
+    if (!rowEl || !box) return;
+    if (!autoLoctonRawPayload) {
+        rowEl.style.display = "none";
+        return;
+    }
+    rowEl.style.display = "flex";
+    box.innerHTML = "";
+    AUTOLOCTON_AGE_BUCKETS.forEach(age => {
+        const hasData = autoLoctonAvailableAges.has(age);
+        const label = document.createElement("label");
+        label.className = "checkbox-item";
+        label.style.cssText = `display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:12.5px;border:1px solid var(--border-subtle, #cbd5e1);cursor:${hasData ? "pointer" : "not-allowed"};opacity:${hasData ? "1" : "0.45"};`;
+        if (!hasData) label.title = "Không có dữ liệu mốc này trong bản đối soát";
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = age;
+        cb.disabled = !hasData;
+        cb.checked = hasData && autoLoctonSelectedAges.has(age);
+        cb.addEventListener("change", () => {
+            if (cb.checked) autoLoctonSelectedAges.add(age);
+            else autoLoctonSelectedAges.delete(age);
+            applyAutoLoctonAgeFilter();
+        });
+
+        const span = document.createElement("span");
+        span.textContent = age;
+        label.append(cb, span);
+        box.appendChild(label);
+    });
+}
+
+function applyAutoLoctonAgeFilter() {
+    if (!autoLoctonRawPayload) return;
+    const rawB1 = autoLoctonRawPayload.data?.bang1 || [];
+    const rawB2 = autoLoctonRawPayload.data?.bang2 || [];
+    const rawB3 = autoLoctonRawPayload.data?.bang3 || [];
+    const rawStats = autoLoctonRawPayload.stats || {};
+
+    const allSelected = autoLoctonAvailableAges.size > 0 &&
+        Array.from(autoLoctonAvailableAges).every(a => autoLoctonSelectedAges.has(a));
+
+    const matchAge = (r) => {
+        const age = String(r["Thời gian tồn"] || "").trim();
+        return autoLoctonSelectedAges.has(age);
+    };
+
+    const filteredB1 = sortLoctonRows(allSelected ? rawB1 : rawB1.filter(matchAge));
+    const filteredB2 = sortLoctonRows(allSelected ? rawB2 : rawB2.filter(matchAge));
+    const filteredB3 = allSelected ? rawB3 : buildLoctonBcSummary(filteredB1);
+    const filteredB4 = buildLoctonPostmanSummary(filteredB1);
+
+    autoLoctonData = {
+        bang1: filteredB1,
+        bang2: filteredB2,
+        bang3: filteredB3,
+        bang4: filteredB4
+    };
+
+    const bcCount = filteredB3.filter(r => {
+        const code = String(r["Mã BC"] || r["Mã bưu cục"] || "");
+        return code && !code.includes("TOÀN TỈNH") && code !== "TONG" && code !== "67";
+    }).length;
+    const totalItems = allSelected
+        ? (rawStats.hangtonTotal || (filteredB1.length + filteredB2.length))
+        : (filteredB1.length + filteredB2.length);
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt("autolocton-kpi-total", formatNumber(totalItems));
+    setTxt("autolocton-kpi-bang1", formatNumber(filteredB1.length));
+    setTxt("autolocton-kpi-bang2", formatNumber(filteredB2.length));
+    setTxt("autolocton-kpi-bang3", formatNumber(bcCount));
+    setTxt("autolocton-count-tab1", formatNumber(filteredB1.length));
+    setTxt("autolocton-count-tab2", formatNumber(filteredB2.length));
+    setTxt("autolocton-count-tab3", formatNumber(filteredB3.length));
+    setTxt("autolocton-count-tab4", formatNumber(filteredB4.length));
+
+    autoLoctonCurrentPage = 1;
+    populateAutoLoctonFilters();
+    renderAutoLoctonTable();
+}
+
+async function loadAutoLoctonResultFile(filename) {
+    const res = await fetch(`/api/auto-exports/result/${encodeURIComponent(filename)}`, { headers: getHeaders() });
+    if (!res.ok) {
+        showToast(`Không tải được kết quả ${filename} (HTTP ${res.status})`, "error");
+        return;
+    }
+    const payload = await res.json();
+    autoLoctonCurrentFile = filename;
+    autoLoctonRawPayload = payload;
+
+    const rawB1 = payload.data?.bang1 || [];
+    const rawB2 = payload.data?.bang2 || [];
+    const avail = new Set();
+    [...rawB1, ...rawB2].forEach(r => {
+        const age = String(r["Thời gian tồn"] || "").trim();
+        if (age) avail.add(age);
+    });
+    autoLoctonAvailableAges = avail;
+    if (Array.isArray(autoLoctonDefaultDisplayAges) && autoLoctonDefaultDisplayAges.length > 0) {
+        const matched = autoLoctonDefaultDisplayAges.filter(a => avail.has(a));
+        autoLoctonSelectedAges = new Set(matched.length > 0 ? matched : avail);
+    } else {
+        autoLoctonSelectedAges = new Set(avail);
+    }
+
+    const kpis = document.getElementById("autolocton-kpis");
+    const tblCard = document.getElementById("autolocton-table-card");
+    const emptyCard = document.getElementById("autolocton-empty-card");
+    const btnDownload = document.getElementById("btn-autolocton-download");
+    if (kpis) kpis.style.display = "grid";
+    if (tblCard) tblCard.style.display = "block";
+    if (emptyCard) emptyCard.style.display = "none";
+    if (btnDownload) btnDownload.style.display = "inline-flex";
+
+    const histBtnLabel = document.getElementById("autolocton-history-btn-label");
+    if (histBtnLabel) {
+        const meta = autoLoctonMetaMap.get(filename);
+        const tsRaw = (meta && meta.created_at) || payload.created_at || "";
+        const formatted = formatVnReconcileDateTime(tsRaw);
+        if (formatted) histBtnLabel.textContent = formatted;
+    }
+
+    renderAutoLoctonAgeCheckboxes();
+    applyAutoLoctonAgeFilter();
+}
+
+function populateAutoLoctonFilters() {
+    const selBC = document.getElementById("autolocton-filter-bc");
+    const selStatus = document.getElementById("autolocton-filter-status");
+    if (!selBC || !selStatus) return;
+
+    const bcMap = new Map();
+    const allSources = [...(autoLoctonData.bang1 || []), ...(autoLoctonData.bang2 || []), ...(autoLoctonData.bang3 || [])];
+    allSources.forEach(row => {
+        const maBC = String(row["Mã BC phát"] || row["Mã bưu cục"] || row["Mã BC"] || "").trim();
+        const tenBC = String(row["Tên BC phát"] || row["Bưu cục Phát"] || row["Tên bưu cục"] || "").trim();
+        if (maBC && !maBC.includes("TOÀN TỈNH") && maBC !== "TONG" && maBC !== "67") {
+            bcMap.set(maBC, tenBC ? `${maBC} - ${tenBC}` : maBC);
+        }
+    });
+
+    const sortedBCs = Array.from(bcMap.entries()).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+    selBC.innerHTML = `<option value="">-- Tất cả bưu cục (${sortedBCs.length}) --</option>` +
+        sortedBCs.map(([code, label]) => `<option value="${code}" ${code === autoLoctonFilterBC ? "selected" : ""}>${label}</option>`).join("");
+
+    const statusSources = autoLoctonActiveTab === 1
+        ? (autoLoctonData.bang1 || [])
+        : (autoLoctonActiveTab === 2 ? (autoLoctonData.bang2 || []) : [...(autoLoctonData.bang1 || []), ...(autoLoctonData.bang2 || [])]);
+    const statusSet = new Set();
+    statusSources.forEach(row => {
+        let st = String(row["Trạng thái hiện tại"] || row["Trạng thái cuối cùng"] || "").trim();
+        if (st && st !== "Chưa có thông tin") {
+            if (isSpecialTransitStatus(st)) {
+                const lower = st.toLowerCase();
+                if (lower.includes("xác nhận đi") || lower.includes("xac nhan di")) st = "[BĐ8]Đã xác nhận đi";
+                else if (lower.includes("đóng chuyến thư") || lower.includes("dong chuyen thu")) st = "Đã đóng chuyến thư đi";
+            }
+            statusSet.add(st);
+        }
+    });
+    const sortedStatuses = Array.from(statusSet).sort((a, b) => a.localeCompare(b));
+    selStatus.innerHTML = `<option value="">-- Tất cả trạng thái (${sortedStatuses.length}) --</option>` +
+        sortedStatuses.map(st => `<option value="${st.replace(/"/g, "&quot;")}" ${st === autoLoctonFilterStatus ? "selected" : ""}>${st}</option>`).join("");
+}
+
+function renderAutoLoctonTable() {
+    const thead = document.getElementById("autolocton-thead");
+    const tbody = document.getElementById("autolocton-tbody");
+    if (!thead || !tbody) return;
+
+    let sourceList = autoLoctonActiveTab === 1
+        ? (autoLoctonData.bang1 || [])
+        : (autoLoctonActiveTab === 2
+            ? (autoLoctonData.bang2 || [])
+            : (autoLoctonActiveTab === 4 ? (autoLoctonData.bang4 || []) : (autoLoctonData.bang3 || [])));
+
+    let filtered = sourceList.filter(row => {
+        if (autoLoctonFilterBC) {
+            const bcCode = String(row["Mã BC phát"] || row["Mã bưu cục"] || row["Mã BC"] || "").trim();
+            const bcName = String(row["Tên BC phát"] || row["Bưu cục Phát"] || row["Tên bưu cục"] || "").trim();
+            if (bcCode !== autoLoctonFilterBC && bcName !== autoLoctonFilterBC) {
+                if (autoLoctonActiveTab === 3 && (bcCode.includes("TOÀN TỈNH") || bcCode === "TONG" || bcCode === "67")) {
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        if (autoLoctonActiveTab === 1 || autoLoctonActiveTab === 2) {
+            if (autoLoctonFilterTGT) {
+                const tgt = String(row["Thời gian tồn"] || "").toLowerCase();
+                if (autoLoctonFilterTGT === "14" && !tgt.includes("14")) return false;
+                if (autoLoctonFilterTGT === "7" && !tgt.includes("7")) return false;
+                if (autoLoctonFilterTGT === "5" && !tgt.includes("5")) return false;
+                if (autoLoctonFilterTGT === "3" && !tgt.includes("3")) return false;
+            }
+            if (autoLoctonFilterStatus) {
+                const st = String(row["Trạng thái hiện tại"] || row["Trạng thái cuối cùng"] || "").trim();
+                if (autoLoctonFilterStatus === "[BĐ8]Đã xác nhận đi") {
+                    const lower = st.toLowerCase();
+                    if (!lower.includes("xác nhận đi") && !lower.includes("xac nhan di")) return false;
+                } else if (autoLoctonFilterStatus === "Đã đóng chuyến thư đi") {
+                    const lower = st.toLowerCase();
+                    if (!lower.includes("đóng chuyến thư") && !lower.includes("dong chuyen thu")) return false;
+                } else if (st !== autoLoctonFilterStatus) {
+                    return false;
+                }
+            }
+            if (autoLoctonFilterCOD) {
+                const cod = Number(row["Tiền COD"] !== undefined ? row["Tiền COD"] : (row["COD"] || 0));
+                if (autoLoctonFilterCOD === "has_cod" && cod <= 0) return false;
+                if (autoLoctonFilterCOD === "no_cod" && cod !== 0) return false;
+                if (autoLoctonFilterCOD === "cod_ge_1m" && cod < 1000000) return false;
+                if (autoLoctonFilterCOD === "cod_ge_5m" && cod < 5000000) return false;
+            }
+        }
+
+        if (autoLoctonSearchText) {
+            const match = Object.values(row).some(val => String(val ?? "").toLowerCase().includes(autoLoctonSearchText));
+            if (!match) return false;
+        }
+        return true;
+    });
+    filtered = sortLoctonDisplayRows(filtered, autoLoctonActiveTab, autoLoctonSortState[autoLoctonActiveTab]);
+
+    const totalRows = filtered.length;
+    const totalPages = Math.ceil(totalRows / autoLoctonPageSize) || 1;
+    if (autoLoctonCurrentPage > totalPages) autoLoctonCurrentPage = totalPages;
+    if (autoLoctonCurrentPage < 1) autoLoctonCurrentPage = 1;
+
+    const startIdx = (autoLoctonCurrentPage - 1) * autoLoctonPageSize;
+    const endIdx = Math.min(startIdx + autoLoctonPageSize, totalRows);
+    const pageRows = filtered.slice(startIdx, endIdx);
+
+    const pageInfo = document.getElementById("autolocton-pagination-info");
+    if (pageInfo) {
+        const filterNote = totalRows !== sourceList.length ? ` (Đã lọc từ ${formatNumber(sourceList.length)})` : "";
+        pageInfo.textContent = `Hiển thị ${totalRows > 0 ? startIdx + 1 : 0} - ${endIdx} trong tổng số ${formatNumber(totalRows)} bản ghi${filterNote}`;
+    }
+    const btnPrev = document.getElementById("btn-autolocton-prev");
+    const btnNext = document.getElementById("btn-autolocton-next");
+    if (btnPrev) btnPrev.disabled = autoLoctonCurrentPage <= 1;
+    if (btnNext) btnNext.disabled = autoLoctonCurrentPage >= totalPages;
+
+    renderLoctonTableInto(thead, tbody, autoLoctonActiveTab, pageRows, startIdx, autoLoctonSortState[autoLoctonActiveTab]);
 }
 
 async function handleLoctonExport() {

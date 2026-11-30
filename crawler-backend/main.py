@@ -5,7 +5,7 @@ import os
 import threading
 import time
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
@@ -26,6 +26,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 DINHVI_BACKEND_URL = os.getenv("DINHVI_BACKEND_URL", "http://localhost:5000")
+LOCTON_BACKEND_URL = os.getenv("LOCTON_BACKEND_URL", "http://vnp-locton-backend:3001")
 JWT_SECRET = os.getenv("JWT_SECRET", "vnpost-excel-exporter-jwt-secret-key-2026-dynamic-secure")
 JWT_ALGORITHM = "HS256"
 PBI_ERROR_TEXT = "Lỗi URL Power BI, liên hệ bộ phận IT để hỗ trợ"
@@ -58,8 +59,38 @@ ALLOWED_SORT_COLS = {
     "loai_ton", "cod_amount", "weight", "updated_at", "postman_name", "nhom_kh",
 }
 FIRST_LOGIN_MARKERS = {None, "", "BCCP_PENDING", "vnpost-auth-placeholder"}
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _now_vn() -> datetime:
+    return datetime.now(VN_TZ)
+
+
+AUTO_EXPORT_DIR = os.getenv(
+    "AUTO_EXPORT_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_exports"),
+)
+MAX_AUTO_EXPORTS = 30
+DEFAULT_SCHEDULE_CONFIG = {
+    "crawl_times": ["05:00", "12:00", "18:00"],
+    "auto_export_enabled": False,
+    "auto_export_times": ["08:00"],
+    "auto_export_loai_ton": ["≥3 ngày", "≥4 ngày", "≥5 ngày", "≥7 ngày", "≥14 ngày"],
+    "auto_locton_default_ages": [],
+}
 
 app = FastAPI(title="Lâm Đồng Power BI Dashboard Clone")
+
+# Shared auto-locton pipeline state
+auto_locton_lock = threading.Lock()
+auto_locton_state = {
+    "is_running": False,
+    "step": "",
+    "last_run_time": None,
+    "last_status": "Chưa chạy",
+    "last_error": "",
+    "last_filename": None,
+}
 
 # Shared crawl state
 crawl_lock = threading.Lock()
@@ -225,10 +256,347 @@ def run_crawler_task():
             crawl_state["is_crawling"] = False
 
 
+def _normalize_time_list(raw_times: list[str]) -> list[str]:
+    """Chuẩn hóa danh sách mốc giờ HH:MM (00:00 - 23:59), loại trùng và sắp xếp."""
+    normalized = set()
+    for item in raw_times:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        parts = s.split(":")
+        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            raise ValueError(f"Định dạng giờ không hợp lệ: '{s}' (cần dạng HH:MM, ví dụ 07:30).")
+        h, m = int(parts[0]), int(parts[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            raise ValueError(f"Giờ không hợp lệ: '{s}' (00:00 - 23:59).")
+        normalized.add(f"{h:02d}:{m:02d}")
+    return sorted(normalized)
+
+
+def get_schedule_config() -> dict:
+    cfg = {
+        "crawl_times": list(DEFAULT_SCHEDULE_CONFIG["crawl_times"]),
+        "auto_export_enabled": bool(DEFAULT_SCHEDULE_CONFIG["auto_export_enabled"]),
+        "auto_export_times": list(DEFAULT_SCHEDULE_CONFIG["auto_export_times"]),
+        "auto_export_loai_ton": list(DEFAULT_SCHEDULE_CONFIG["auto_export_loai_ton"]),
+        "auto_locton_default_ages": list(DEFAULT_SCHEDULE_CONFIG["auto_locton_default_ages"]),
+    }
+    try:
+        conn = get_connection(with_db=True)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("SELECT config_value FROM app_config WHERE config_key = %s", ("daily_schedule",))
+                row = cursor.fetchone()
+                if row and row[0]:
+                    stored = json.loads(row[0])
+                    if isinstance(stored, dict):
+                        if isinstance(stored.get("crawl_times"), list):
+                            cfg["crawl_times"] = stored["crawl_times"]
+                        if "auto_export_enabled" in stored:
+                            cfg["auto_export_enabled"] = bool(stored["auto_export_enabled"])
+                        if isinstance(stored.get("auto_export_times"), list):
+                            cfg["auto_export_times"] = stored["auto_export_times"]
+                        if isinstance(stored.get("auto_export_loai_ton"), list):
+                            cfg["auto_export_loai_ton"] = stored["auto_export_loai_ton"]
+                        if isinstance(stored.get("auto_locton_default_ages"), list):
+                            cfg["auto_locton_default_ages"] = stored["auto_locton_default_ages"]
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Could not load schedule config from DB (using defaults): {e}")
+    return cfg
+
+
+def save_schedule_config(cfg: dict) -> dict:
+    payload = json.dumps(cfg, ensure_ascii=False)
+    conn = get_connection(with_db=True)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) FROM app_config WHERE config_key = %s", ("daily_schedule",))
+            if cursor.fetchone()[0] > 0:
+                cursor.execute(
+                    "UPDATE app_config SET config_value = %s, updated_at = GETDATE() WHERE config_key = %s",
+                    (payload, "daily_schedule"),
+                )
+            else:
+                cursor.execute(
+                    "INSERT INTO app_config (config_key, config_value, updated_at) VALUES (%s, %s, GETDATE())",
+                    ("daily_schedule", payload),
+                )
+    finally:
+        conn.close()
+    return cfg
+
+
+def _build_ton_export_workbook(
+    search: str = "",
+    pos_name: str = "",
+    loai_ton: str = "",
+    status_name: str = "",
+    nhom_kh: str = "",
+    sort_col: str = "item_code",
+    sort_dir: str = "asc",
+):
+    conn = get_connection(with_db=True)
+    try:
+        where_str, params = _build_detailed_where(search, pos_name, loai_ton, status_name, nhom_kh)
+        order_by = _build_order_by(sort_col, sort_dir)
+
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT item_code, pos_code, pos_name, dk1, status_name, loai_ton, nhom_kh,
+                       cod_amount, weight, updated_at, postman_name
+                FROM detailed_report_staging
+                WHERE {where_str}
+                ORDER BY {order_by}
+                """,
+                tuple(params),
+            )
+            rows = cursor.fetchall()
+
+        wb = Workbook()
+        ws = wb.active
+        ws.append([
+            "Mã bưu gửi", "Mã bưu cục", "Bưu cục Phát", "DK1", "Thời gian tồn",
+            "Trạng thái", "Nhóm KH", "Bưu tá", "COD", "Trọng lượng", "Thời gian quét",
+        ])
+        item_codes = []
+        for r in rows:
+            if r[0]:
+                item_codes.append(str(r[0]).strip())
+            ws.append([
+                r[0], r[1], r[2], r[3], r[5], r[4], r[6], r[10],
+                float(r[7]) if r[7] else 0.0,
+                float(r[8]) if r[8] else 0.0,
+                r[9].strftime("%Y-%m-%d %H:%M:%S") if r[9] else "",
+            ])
+        return wb, item_codes
+    finally:
+        conn.close()
+
+
+def list_recent_auto_exports() -> list[dict]:
+    if not os.path.isdir(AUTO_EXPORT_DIR):
+        return []
+    files = []
+    for name in os.listdir(AUTO_EXPORT_DIR):
+        if not name.endswith(".xlsx"):
+            continue
+        full = os.path.join(AUTO_EXPORT_DIR, name)
+        if not os.path.isfile(full):
+            continue
+        st = os.stat(full)
+        meta_path = os.path.splitext(full)[0] + ".json"
+        stats = None
+        has_json = os.path.isfile(meta_path)
+        if has_json:
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    parsed = json.load(mf)
+                    stats = parsed.get("stats")
+            except Exception:
+                pass
+        files.append({
+            "filename": name,
+            "size": st.st_size,
+            "created_at": datetime.fromtimestamp(st.st_mtime, VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+            "has_result": has_json,
+            "stats": stats,
+            "_mtime": st.st_mtime,
+        })
+    files.sort(key=lambda x: x["_mtime"], reverse=True)
+    return [{k: v for k, v in f.items() if k != "_mtime"} for f in files[:MAX_AUTO_EXPORTS]]
+
+
+def _get_vnpost_service_user():
+    """Chọn tài khoản có cấu hình VNPost (ưu tiên admin) để chạy định vị tự động."""
+    conn = get_connection(with_db=True)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT TOP 1 id, username, role
+                FROM users
+                WHERE vnpost_username IS NOT NULL AND LTRIM(RTRIM(vnpost_username)) <> ''
+                  AND vnpost_password IS NOT NULL AND LTRIM(RTRIM(vnpost_password)) <> ''
+                ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, id ASC
+                """
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return {"id": row[0], "username": row[1], "role": row[2]}
+    finally:
+        conn.close()
+
+
+def _cleanup_old_auto_exports():
+    existing = sorted(
+        (os.path.join(AUTO_EXPORT_DIR, f) for f in os.listdir(AUTO_EXPORT_DIR) if f.endswith(".xlsx")),
+        key=os.path.getmtime,
+        reverse=True,
+    )
+    for old_xlsx in existing[MAX_AUTO_EXPORTS:]:
+        for p in (old_xlsx, os.path.splitext(old_xlsx)[0] + ".json"):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
+    """
+    Chạy trọn quy trình tự động hằng ngày:
+    1) Xuất Excel hàng tồn theo mốc thời gian tồn đã cấu hình
+    2) Tự động giải captcha/kết nối luồng VNPost (nếu cần) & định vị toàn bộ mã bưu gửi
+    3) Gửi 2 file sang locton-backend để đối soát lọc tồn & lưu file Excel + JSON kết quả
+    """
+    if auto_locton_lock.locked():
+        raise RuntimeError("Tiến trình tự động định vị & lọc tồn đang chạy.")
+
+    with auto_locton_lock:
+        auto_locton_state["is_running"] = True
+        auto_locton_state["last_error"] = ""
+        auto_locton_state["step"] = "Bước 1/3: Đang xuất dữ liệu hàng tồn..."
+        auto_locton_state["last_status"] = "Đang chạy"
+        try:
+            os.makedirs(AUTO_EXPORT_DIR, exist_ok=True)
+            loai_ton_csv = ",".join(loai_ton_list) if loai_ton_list else ""
+            wb, item_codes = _build_ton_export_workbook(loai_ton=loai_ton_csv, sort_col="loai_ton", sort_dir="desc")
+            if not item_codes:
+                raise RuntimeError("Không có bưu gửi nào khớp mốc thời gian tồn đã cấu hình.")
+
+            hangton_buf = io.BytesIO()
+            wb.save(hangton_buf)
+            hangton_bytes = hangton_buf.getvalue()
+
+            # Bước 2: Định vị VNPost qua dinhvi-backend
+            auto_locton_state["step"] = f"Bước 2/3: Kiểm tra luồng & định vị {len(item_codes)} bưu gửi..."
+            svc_user = _get_vnpost_service_user()
+            if not svc_user:
+                raise RuntimeError("Chưa có tài khoản nào cấu hình tài khoản/mật khẩu VNPost trong hệ thống.")
+
+            token = jwt.encode(
+                {"id": svc_user["id"], "username": svc_user["username"], "role": svc_user["role"]},
+                JWT_SECRET,
+                algorithm=JWT_ALGORITHM,
+            )
+            auth_headers = {"Authorization": f"Bearer {token}"}
+
+            st_res = requests.get(f"{DINHVI_BACKEND_URL}/api/vnpost/sessions-status", headers=auth_headers, timeout=30)
+            sessions = st_res.json().get("sessions", []) if st_res.ok else []
+            has_active = any(s.get("active") for s in sessions)
+            if not has_active:
+                auto_locton_state["step"] = "Bước 2/3: Đang tự động giải captcha kết nối luồng VNPost..."
+                auto_res = requests.post(
+                    f"{DINHVI_BACKEND_URL}/api/vnpost/auto-session",
+                    headers=auth_headers,
+                    json={"sessionIndex": 0},
+                    timeout=300,
+                )
+                if not auto_res.ok:
+                    err_msg = auto_res.json().get("error") if auto_res.headers.get("content-type", "").startswith("application/json") else auto_res.text[:200]
+                    raise RuntimeError(f"Tự động kết nối luồng VNPost thất bại: {err_msg}")
+
+            auto_locton_state["step"] = f"Bước 2/3: Đang tải dữ liệu định vị cho {len(item_codes)} bưu gửi..."
+            exp_res = requests.post(
+                f"{DINHVI_BACKEND_URL}/api/export",
+                headers=auth_headers,
+                json={"codes": item_codes},
+                timeout=600,
+            )
+            if not exp_res.ok:
+                err_msg = exp_res.json().get("error") if exp_res.headers.get("content-type", "").startswith("application/json") else exp_res.text[:200]
+                raise RuntimeError(f"Định vị VNPost thất bại: {err_msg}")
+            dinhvi_bytes = exp_res.content
+
+            # Bước 3: Đối soát lọc tồn qua locton-backend
+            auto_locton_state["step"] = "Bước 3/3: Đang đối soát lọc tồn bưu gửi..."
+            proc_res = requests.post(
+                f"{LOCTON_BACKEND_URL}/api/locton/process",
+                files={
+                    "hangton": ("hangton.xlsx", hangton_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                    "dinh_vi": ("dinh_vi.xlsx", dinhvi_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                },
+                timeout=180,
+            )
+            if not proc_res.ok:
+                raise RuntimeError(f"Lỗi gọi locton-backend/process (HTTP {proc_res.status_code}): {proc_res.text[:200]}")
+            proc_json = proc_res.json()
+            if not proc_json.get("success"):
+                raise RuntimeError(proc_json.get("message") or "Đối soát lọc tồn thất bại.")
+
+            locton_data = proc_json["data"]
+            locton_stats = proc_json.get("stats") or {}
+
+            # Xuất file Excel kết quả lọc tồn 3 bảng
+            excel_res = requests.post(
+                f"{LOCTON_BACKEND_URL}/api/locton/export",
+                json={
+                    "bang1": locton_data.get("bang1", []),
+                    "bang2": locton_data.get("bang2", []),
+                    "bang3": locton_data.get("bang3", []),
+                },
+                timeout=120,
+            )
+            if not excel_res.ok:
+                raise RuntimeError(f"Lỗi xuất Excel lọc tồn (HTTP {excel_res.status_code}).")
+
+            now_vn = _now_vn()
+            ts = now_vn.strftime("%Y%m%d_%H%M%S")
+            created_str = now_vn.strftime("%Y-%m-%d %H:%M:%S")
+            filename = f"Loc_ton_tudong_{ts}.xlsx"
+            xlsx_path = os.path.join(AUTO_EXPORT_DIR, filename)
+            json_path = os.path.splitext(xlsx_path)[0] + ".json"
+
+            with open(xlsx_path, "wb") as f:
+                f.write(excel_res.content)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "filename": filename,
+                        "created_at": created_str,
+                        "loai_ton": loai_ton_list or [],
+                        "stats": locton_stats,
+                        "data": locton_data,
+                    },
+                    f,
+                    ensure_ascii=False,
+                )
+
+            _cleanup_old_auto_exports()
+
+            size = os.path.getsize(xlsx_path)
+            auto_locton_state["last_status"] = "Thành công"
+            auto_locton_state["step"] = f"Hoàn tất: {filename} (Bảng 1: {locton_stats.get('bang1Count', 0)}, Bảng 2: {locton_stats.get('bang2Count', 0)})"
+            auto_locton_state["last_filename"] = filename
+            logger.info(f"Daily auto-locton saved: {filename} ({size} bytes, stats={locton_stats})")
+            return {
+                "filename": filename,
+                "size": size,
+                "stats": locton_stats,
+                "created_at": created_str,
+            }
+        except Exception as e:
+            auto_locton_state["last_status"] = "Lỗi"
+            auto_locton_state["last_error"] = str(e)
+            auto_locton_state["step"] = f"Lỗi: {e}"
+            logger.error(f"Daily auto-locton pipeline failed: {e}")
+            raise
+        finally:
+            auto_locton_state["last_run_time"] = _now_vn().strftime("%Y-%m-%d %H:%M:%S")
+            auto_locton_state["is_running"] = False
+
+
 def scheduler_thread():
-    """Probe PBI URL on startup, run initial crawl, crawl at 05:00/12:00/18:00, snapshot at 00:00."""
-    scheduled_hours = (5, 12, 18)
-    logger.info(f"Background scheduler thread started. Fixed crawl schedule: {list(scheduled_hours)}.")
+    """Probe PBI URL on startup, run initial crawl, crawl & auto-export theo cấu hình hằng ngày, snapshot at 00:00."""
+    init_cfg = get_schedule_config()
+    logger.info(
+        f"Background scheduler thread started. Crawl schedule: {init_cfg['crawl_times']}, "
+        f"Auto-export enabled={init_cfg['auto_export_enabled']} times={init_cfg['auto_export_times']}."
+    )
 
     try:
         is_valid, msg, code = check_powerbi_url_health()
@@ -244,20 +612,37 @@ def scheduler_thread():
     run_crawler_task()
 
     last_crawl_slot = None
-    last_snapshot_date = datetime.now().date() - timedelta(days=1)
+    last_export_slot = None
+    last_snapshot_date = _now_vn().date() - timedelta(days=1)
 
     while True:
         try:
-            now = datetime.now()
+            now = _now_vn()
             today, hour = now.date(), now.hour
+            hhmm = now.strftime("%H:%M")
+
             if hour == 0 and today > last_snapshot_date:
                 logger.info(f"Midnight reached. Creating daily snapshot for date {today}...")
                 create_daily_snapshot()
                 last_snapshot_date = today
-            if hour in scheduled_hours and (today, hour) != last_crawl_slot:
-                logger.info(f"Fixed schedule reached ({hour:02d}:00). Running scheduled crawl...")
-                last_crawl_slot = (today, hour)
+
+            cfg = get_schedule_config()
+            if hhmm in cfg["crawl_times"] and (today, hhmm) != last_crawl_slot:
+                logger.info(f"Scheduled crawl time reached ({hhmm}). Running scheduled crawl...")
+                last_crawl_slot = (today, hhmm)
                 run_crawler_task()
+
+            if (
+                cfg["auto_export_enabled"]
+                and hhmm in cfg["auto_export_times"]
+                and (today, hhmm) != last_export_slot
+            ):
+                logger.info(f"Scheduled daily auto-export time reached ({hhmm}). Exporting Excel...")
+                last_export_slot = (today, hhmm)
+                try:
+                    run_daily_auto_export(cfg["auto_export_loai_ton"])
+                except Exception as exp_err:
+                    logger.error(f"Scheduled daily auto-export failed: {exp_err}")
         except Exception as e:
             logger.error(f"Error in scheduler loop: {e}")
         time.sleep(30)
@@ -592,36 +977,17 @@ def get_export(
     sort_col: str = "item_code",
     sort_dir: str = "asc",
 ):
-    conn = get_connection(with_db=True)
     try:
-        where_str, params = _build_detailed_where(search, pos_name, loai_ton, status_name, nhom_kh)
-        order_by = _build_order_by(sort_col, sort_dir)
-
-        with conn.cursor() as cursor:
-            cursor.execute(
-                f"""
-                SELECT item_code, pos_code, pos_name, dk1, status_name, loai_ton, nhom_kh,
-                       cod_amount, weight, updated_at, postman_name
-                FROM detailed_report_staging
-                WHERE {where_str}
-                ORDER BY {order_by}
-                """,
-                tuple(params),
-            )
-            wb = Workbook()
-            ws = wb.active
-            ws.append([
-                "Mã bưu gửi", "Mã bưu cục", "Bưu cục Phát", "DK1", "Thời gian tồn",
-                "Trạng thái", "Nhóm KH", "Bưu tá", "COD", "Trọng lượng", "Thời gian quét",
-            ])
-            for r in cursor.fetchall():
-                ws.append([
-                    r[0], r[1], r[2], r[3], r[5], r[4], r[6], r[10],
-                    float(r[7]) if r[7] else 0.0,
-                    float(r[8]) if r[8] else 0.0,
-                    r[9].strftime("%Y-%m-%d %H:%M:%S") if r[9] else "",
-                ])
-            return _xlsx_response(wb, "report_ton.xlsx")
+        wb, _ = _build_ton_export_workbook(
+            search=search,
+            pos_name=pos_name,
+            loai_ton=loai_ton,
+            status_name=status_name,
+            nhom_kh=nhom_kh,
+            sort_col=sort_col,
+            sort_dir=sort_dir,
+        )
+        return _xlsx_response(wb, "report_ton.xlsx")
     except Exception as e:
         logger.error(f"Error exporting data: {e}")
         wb = Workbook()
@@ -629,8 +995,6 @@ def get_export(
         ws.title = "Error"
         ws.append(["Error", str(e)])
         return _xlsx_response(wb, "report_error.xlsx")
-    finally:
-        conn.close()
 
 
 @app.get("/api/history")
@@ -1412,6 +1776,121 @@ def admin_delete_user(user_id: int, current_user: dict = Depends(require_admin))
         conn.close()
 
 
+# --- SCHEDULE & DAILY AUTO-EXPORT CONFIG ---
+
+class ScheduleConfigRequest(BaseModel):
+    crawl_times: list[str]
+    auto_export_enabled: bool = False
+    auto_export_times: list[str] = ["08:00"]
+    auto_export_loai_ton: list[str] = []
+    auto_locton_default_ages: list[str] = []
+
+
+@app.get("/api/schedule-config")
+def api_get_schedule_config(_user: dict = Depends(get_current_user)):
+    cfg = get_schedule_config()
+    return {
+        **cfg,
+        "status": dict(auto_locton_state),
+        "recent_exports": list_recent_auto_exports(),
+    }
+
+
+@app.post("/api/schedule-config")
+def api_save_schedule_config(req: ScheduleConfigRequest, _admin: dict = Depends(require_admin)):
+    try:
+        crawl_times = _normalize_time_list(req.crawl_times)
+        auto_export_times = _normalize_time_list(req.auto_export_times)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not crawl_times:
+        raise HTTPException(status_code=400, detail="Cần ít nhất 1 mốc giờ tự động lấy hàng tồn hằng ngày.")
+    if req.auto_export_enabled and not auto_export_times:
+        raise HTTPException(status_code=400, detail="Khi bật tự động đối soát lọc tồn hằng ngày, cần ít nhất 1 mốc giờ chạy.")
+
+    valid_ages = set(AGE_ORDER)
+    loai_ton = [v for v in req.auto_export_loai_ton if v in valid_ages]
+    default_display_ages = [v for v in req.auto_locton_default_ages if v in valid_ages]
+
+    saved = save_schedule_config({
+        "crawl_times": crawl_times,
+        "auto_export_enabled": bool(req.auto_export_enabled),
+        "auto_export_times": auto_export_times,
+        "auto_export_loai_ton": loai_ton,
+        "auto_locton_default_ages": default_display_ages,
+    })
+    logger.info(f"Updated daily schedule config: {saved}")
+    return {
+        **saved,
+        "status": dict(auto_locton_state),
+        "recent_exports": list_recent_auto_exports(),
+        "message": "Đã lưu cấu hình lịch tự động.",
+    }
+
+
+@app.post("/api/auto-exports/run-now")
+def api_run_auto_export_now(background_tasks: BackgroundTasks, _admin: dict = Depends(require_admin)):
+    if auto_locton_lock.locked():
+        raise HTTPException(status_code=409, detail="Tiến trình tự động định vị & đối soát lọc tồn đang chạy.")
+    cfg = get_schedule_config()
+    background_tasks.add_task(run_daily_auto_export, cfg["auto_export_loai_ton"])
+    return {
+        "started": True,
+        "message": "Đã khởi chạy quy trình tự động: Xuất tồn → Định vị VNPost → Đối soát Lọc tồn.",
+        "status": {**auto_locton_state, "is_running": True, "step": "Đang khởi chạy..."},
+    }
+
+
+@app.get("/api/auto-exports/result/{filename}")
+def api_get_auto_export_result(filename: str, _user: dict = Depends(get_current_user)):
+    safe_name = os.path.basename(filename)
+    if safe_name != filename or not safe_name.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+    json_path = os.path.splitext(os.path.join(AUTO_EXPORT_DIR, safe_name))[0] + ".json"
+    if not os.path.isfile(json_path):
+        raise HTTPException(status_code=404, detail="Không tìm thấy dữ liệu đối soát của file này.")
+    with open(json_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@app.get("/api/auto-exports/download/{filename}")
+def api_download_auto_export(filename: str, _user: dict = Depends(get_current_user)):
+    safe_name = os.path.basename(filename)
+    if safe_name != filename or not safe_name.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+    filepath = os.path.join(AUTO_EXPORT_DIR, safe_name)
+    if not os.path.isfile(filepath):
+        raise HTTPException(status_code=404, detail="Không tìm thấy file.")
+    return FileResponse(
+        filepath,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=safe_name,
+    )
+
+
+# --- CAPTCHA SOLVER (dùng cho tự động tạo luồng ở dinhvi-backend) ---
+
+class CaptchaSolveRequest(BaseModel):
+    image: str
+
+
+@app.post("/api/captcha/solve")
+def captcha_solve(req: CaptchaSolveRequest, _user: dict = Depends(get_current_user)):
+    from captcha_solver import CaptchaRateLimitError, solve_captcha
+    try:
+        return {"text": solve_captcha(req.image)}
+    except CaptchaRateLimitError as e:
+        logger.warning(f"Captcha solve rate-limited: {e}")
+        raise HTTPException(
+            status_code=429,
+            detail="Model AI giải captcha đang bị giới hạn lượt gọi (429). Vui lòng thử lại sau ít giây.",
+        )
+    except Exception as e:
+        logger.error(f"Captcha solve failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Không giải được captcha: {e}")
+
+
 # --- PROXY TO DINHVI NODE.JS BACKEND ---
 
 async def _proxy_dinhvi(target_path: str, request: Request, timeout: int = 120):
@@ -1434,7 +1913,7 @@ async def _proxy_dinhvi(target_path: str, request: Request, timeout: int = 120):
 
 @app.api_route("/api/vnpost/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
 async def proxy_vnpost(path: str, request: Request):
-    return await _proxy_dinhvi(f"/api/vnpost/{path}", request, timeout=120)
+    return await _proxy_dinhvi(f"/api/vnpost/{path}", request, timeout=300)
 
 
 @app.api_route("/api/export", methods=["POST"])

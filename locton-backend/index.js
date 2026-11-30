@@ -7,13 +7,13 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.json({ limit: '150mb' }));
+app.use(express.urlencoded({ extended: true, limit: '150mb' }));
 
 const storage = multer.memoryStorage();
 const upload = multer({
   storage,
-  limits: { fileSize: 25 * 1024 * 1024 } // 25MB max to protect against OOM
+  limits: { fileSize: 150 * 1024 * 1024 } // 150MB max for large VNPost XML/XLS exports
 });
 
 // Router helper to mount routes at both root and /api/locton
@@ -110,7 +110,7 @@ app.use('/', router);
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(400).json({ success: false, message: 'File tải lên vượt quá giới hạn cho phép (tối đa 25MB)' });
+      return res.status(400).json({ success: false, message: 'File tải lên vượt quá giới hạn cho phép (tối đa 150MB)' });
     }
     return res.status(400).json({ success: false, message: `Lỗi tải file: ${err.message}` });
   }

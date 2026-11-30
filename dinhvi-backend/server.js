@@ -66,6 +66,38 @@ async function checkVnpostCookieActive(cookieStr) {
   }
 }
 
+// --- AUTO CAPTCHA (Python AI service) ---
+
+const CAPTCHA_SOLVER_URL = process.env.CAPTCHA_SOLVER_URL || 'http://vnp-crawler-backend:8000/api/captcha/solve';
+const AUTO_CAPTCHA_ATTEMPTS = parseInt(process.env.AUTO_CAPTCHA_ATTEMPTS, 10) || 5;
+
+async function solveCaptcha(image, authHeader) {
+  const response = await fetch(CAPTCHA_SOLVER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: authHeader || '' },
+    body: JSON.stringify({ image }),
+    signal: AbortSignal.timeout(125000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `Captcha solver trả HTTP ${response.status}`);
+  return data.text || '';
+}
+
+async function loginWithAutoCaptcha(username, password, authHeader) {
+  let lastError = 'Không đọc được captcha.';
+  for (let attempt = 1; attempt <= AUTO_CAPTCHA_ATTEMPTS; attempt++) {
+    const state = await getLoginState();
+    if (!state.captchaImage) throw new Error('Không tải được ảnh captcha từ VNPost.');
+    const text = await solveCaptcha(state.captchaImage, authHeader);
+    if (!text) continue;
+    const result = await loginToVnpost(username, password, text, state.fields, state.cookies);
+    if (result.success) return { ...result, attempts: attempt };
+    lastError = result.error;
+    console.log(`[Auto Captcha] ${username} lần ${attempt} ("${text}") thất bại: ${result.error}`);
+  }
+  return { success: false, error: `Tự động giải captcha thất bại sau ${AUTO_CAPTCHA_ATTEMPTS} lần: ${lastError}` };
+}
+
 async function sendCaptchaState(res, errorMessage) {
   try {
     const state = await getLoginState();
@@ -301,7 +333,7 @@ app.get('/api/vnpost/session-captcha', authenticateToken, (req, res) =>
   sendCaptchaState(res, 'Không thể tải Captcha từ máy chủ VNPost.')
 );
 
-async function upsertVnpostSession(req, res, { requireValidIndex = false }) {
+async function upsertVnpostSession(req, res, { requireValidIndex = false, auto = false }) {
   const { captchaSolution, initialFields, initialCookies, sessionIndex, password } = req.body;
   const username = req.user.username;
 
@@ -315,7 +347,7 @@ async function upsertVnpostSession(req, res, { requireValidIndex = false }) {
     idx = parseInt(sessionIndex, 10);
   }
 
-  if (!captchaSolution || !initialFields || !initialCookies) {
+  if (!auto && (!captchaSolution || !initialFields || !initialCookies)) {
     return res.status(400).json({ error: 'Thiếu dữ liệu giải Captcha VNPost.' });
   }
 
@@ -327,7 +359,9 @@ async function upsertVnpostSession(req, res, { requireValidIndex = false }) {
       return res.status(400).json({ error: 'Bạn cần cấu hình tài khoản và mật khẩu VNPost trước hoặc đăng nhập lại.' });
     }
 
-    const result = await loginToVnpost(vnUsername, vnPassword, captchaSolution, initialFields, initialCookies);
+    const result = auto
+      ? await loginWithAutoCaptcha(vnUsername, vnPassword, req.headers.authorization || req.query.authorization)
+      : await loginToVnpost(vnUsername, vnPassword, captchaSolution, initialFields, initialCookies);
     if (!result.success) {
       return res.status(400).json({ error: result.error || 'Đăng nhập luồng thất bại.' });
     }
@@ -359,13 +393,16 @@ async function upsertVnpostSession(req, res, { requireValidIndex = false }) {
     res.json({
       success: true,
       count: cookiesArray.length,
-      message: requireValidIndex
-        ? `Đã khôi phục và kết nối lại Luồng ${idx + 1} thành công!`
-        : 'Khởi tạo thành công phiên kết nối!'
+      attempts: result.attempts,
+      message: auto
+        ? `Đã tự động giải captcha và kết nối Luồng ${idx + 1} (lần thử ${result.attempts}).`
+        : requireValidIndex
+          ? `Đã khôi phục và kết nối lại Luồng ${idx + 1} thành công!`
+          : 'Khởi tạo thành công phiên kết nối!'
     });
   } catch (err) {
     console.error('[Session Upsert Error]:', err);
-    res.status(500).json({ error: 'Lỗi hệ thống khi kết nối luồng VNPost.' });
+    res.status(500).json({ error: auto ? `Lỗi tự động tạo luồng: ${err.message}` : 'Lỗi hệ thống khi kết nối luồng VNPost.' });
   }
 }
 
@@ -375,6 +412,11 @@ app.post('/api/vnpost/add-session', authenticateToken, (req, res) =>
 
 app.post('/api/vnpost/refresh-session', authenticateToken, (req, res) =>
   upsertVnpostSession(req, res, { requireValidIndex: true })
+);
+
+// Tự động giải captcha (qua Python AI ở crawler-backend) rồi tạo/khôi phục luồng
+app.post('/api/vnpost/auto-session', authenticateToken, (req, res) =>
+  upsertVnpostSession(req, res, { requireValidIndex: true, auto: true })
 );
 
 app.post('/api/vnpost/reset-sessions', authenticateToken, async (req, res) => {

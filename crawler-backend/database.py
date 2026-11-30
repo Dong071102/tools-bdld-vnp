@@ -158,6 +158,17 @@ def init_db():
             """)
 
             cursor.execute("""
+                IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'app_config')
+                BEGIN
+                    CREATE TABLE app_config (
+                        config_key VARCHAR(100) PRIMARY KEY,
+                        config_value NVARCHAR(MAX),
+                        updated_at DATETIME DEFAULT GETDATE()
+                    )
+                END
+            """)
+
+            cursor.execute("""
                 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'pos_config')
                 BEGIN
                     CREATE TABLE pos_config (

@@ -78,6 +78,7 @@
                     <a href="#" class="nav-item" id="menu-thongke"><i class="fa-solid fa-chart-column"></i><span>Thống kê</span></a>
                     <a href="#" class="nav-item" id="menu-export"><i class="fa-solid fa-file-excel"></i><span>Xuất định vị</span></a>
                     <a href="#" class="nav-item" id="menu-locton"><i class="fa-solid fa-filter"></i><span>Lọc tồn bưu gửi</span></a>
+                    <a href="#" class="nav-item" id="menu-autolocton"><i class="fa-solid fa-robot"></i><span>Lọc tồn tự động</span></a>
                 </div>
 
                 <div class="nav-menu-group nav-menu-bottom">
@@ -301,6 +302,9 @@
                                 </button>
                                 <button type="button" class="btn btn-primary btn-sm btn-locate-blue" id="btn-locate-excel">
                                     <i class="fa-solid fa-map-location-dot"></i> Định vị bưu gửi
+                                </button>
+                                <button type="button" class="btn btn-primary btn-sm btn-locton-amber" id="btn-auto-locton" title="Tự động xuất Excel tồn, tự động định vị VNPost và chạy Lọc tồn bưu gửi">
+                                    <i class="fa-solid fa-filter"></i> Lọc tồn bưu gửi
                                 </button>
                             </div>
                         </div>
@@ -662,6 +666,9 @@
                             <span class="text-muted">Đang tải trạng thái luồng...</span>
                         </div>
                         <div class="compact-thread-actions">
+                            <button type="button" class="btn btn-primary btn-sm" id="btn-auto-sessions" title="Tự động giải captcha và kết nối tất cả luồng chưa hoạt động">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Tự động tạo luồng
+                            </button>
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-sessions">
                                 <i class="fa-solid fa-arrow-rotate-left"></i> Đặt lại luồng
                             </button>
@@ -682,6 +689,7 @@
                             </button>
                             <input type="text" id="session-captcha-input" class="input-field captcha-input" placeholder="Nhập mã..." required autocomplete="off">
                             <button type="submit" class="btn btn-primary" id="btn-session-captcha-submit">Xác nhận</button>
+                            <button type="button" class="btn btn-secondary" id="btn-session-captcha-auto" title="Tự động giải captcha luồng này"><i class="fa-solid fa-wand-magic-sparkles"></i> Tự giải</button>
                             <button type="button" class="btn btn-secondary" id="btn-session-captcha-cancel">Hủy</button>
                         </form>
                     </div>
@@ -867,6 +875,9 @@
                         <button type="button" class="tab-btn" id="tab-locton-2">
                             Bảng 2: Trạng thái khác (<span id="locton-count-tab2">0</span>)
                         </button>
+                        <button type="button" class="tab-btn" id="tab-locton-4">
+                            Bảng 4: Tổng hợp theo bưu tá (<span id="locton-count-tab4">0</span>)
+                        </button>
                     </div>
 
                     <div id="locton-filter-toolbar" class="locton-filter-toolbar">
@@ -937,6 +948,179 @@
                         <div class="pagination-buttons" id="locton-pagination-buttons">
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-locton-prev" disabled><i class="fa-solid fa-chevron-left"></i> Trước</button>
                             <button type="button" class="btn btn-secondary btn-sm" id="btn-locton-next" disabled>Sau <i class="fa-solid fa-chevron-right"></i></button>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- View 4b: Lọc tồn tự động hằng ngày -->
+            <div id="view-autolocton" class="content-view">
+                <header class="page-header">
+                    <div class="page-header__title">
+                        <h1>Lọc tồn tự động</h1>
+                        <p>Kết quả tự động lấy hàng tồn → định vị VNPost → đối soát lọc tồn theo lịch hằng ngày</p>
+                    </div>
+                    <div class="page-header__actions">
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-autolocton-refresh">
+                            <i class="fa-solid fa-rotate"></i> Làm mới
+                        </button>
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-autolocton-run-now" style="display: none;">
+                            <i class="fa-solid fa-play"></i> Chạy tự động ngay
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm" id="btn-autolocton-download" style="display: none;">
+                            <i class="fa-solid fa-file-excel"></i> Tải Excel
+                        </button>
+                    </div>
+                </header>
+
+                <!-- Schedule & History Bar -->
+                <section class="surface-card surface-card--padded">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+                        <div id="autolocton-history-picker" style="position: relative;">
+                            <button type="button" id="btn-autolocton-history-toggle" class="btn btn-secondary btn-sm" style="display: inline-flex; align-items: center; gap: 8px;">
+                                <i class="fa-regular fa-calendar-check"></i>
+                                <span id="autolocton-history-btn-label">Chọn bản đối soát</span>
+                                <i class="fa-solid fa-chevron-down" style="font-size: 11px;"></i>
+                            </button>
+                            <div id="autolocton-history-menu" style="display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 50; min-width: 310px; max-height: 280px; overflow-y: auto; background: var(--bg-primary, #ffffff); border: 1px solid var(--border-color, #cbd5e1); border-radius: 10px; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12); padding: 6px;"></div>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                            <span style="font-weight: 600; font-size: 13px;"><i class="fa-regular fa-clock" style="color: var(--accent-emerald);"></i> Lịch tự động tiếp theo:</span>
+                            <span id="autolocton-status-summary" class="text-muted" style="font-size: 13px;">Đang tải...</span>
+                        </div>
+                    </div>
+                    <div id="autolocton-age-filter-row" style="display: none; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle, #e2e8f0);">
+                        <span style="font-weight: 600; font-size: 13px; margin-right: 4px;">Mốc tồn hiển thị:</span>
+                        <div id="autolocton-age-checkboxes" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+                    </div>
+                </section>
+
+                <!-- Auto Locton KPIs -->
+                <section class="kpi-grid kpi-grid--4 kpi-grid--half" id="autolocton-kpis" style="display: none;">
+                    <div class="kpi-card">
+                        <div class="kpi-icon kpi-icon--info" aria-hidden="true"><i class="fa-solid fa-boxes-stacked"></i></div>
+                        <div class="kpi-info">
+                            <span class="kpi-label">Tổng hàng tồn</span>
+                            <p class="kpi-value" id="autolocton-kpi-total">0</p>
+                            <span class="kpi-sub">Đầu vào</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon kpi-icon--accent" aria-hidden="true"><i class="fa-solid fa-building-columns"></i></div>
+                        <div class="kpi-info">
+                            <span class="kpi-label">Bưu cục có tồn</span>
+                            <p class="kpi-value" id="autolocton-kpi-bang3">0</p>
+                            <span class="kpi-sub">Đơn vị</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon kpi-icon--warn" aria-hidden="true"><i class="fa-solid fa-hourglass-half"></i></div>
+                        <div class="kpi-info">
+                            <span class="kpi-label">Bưu gửi tồn thực tế</span>
+                            <p class="kpi-value" id="autolocton-kpi-bang1">0</p>
+                            <span class="kpi-sub">Chưa phát</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-icon kpi-icon--info" aria-hidden="true"><i class="fa-solid fa-circle-info"></i></div>
+                        <div class="kpi-info">
+                            <span class="kpi-label">Trạng thái khác</span>
+                            <p class="kpi-value" id="autolocton-kpi-bang2">0</p>
+                            <span class="kpi-sub">Đã phát / loại trừ</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Auto Locton Empty State -->
+                <section class="surface-card surface-card--padded text-center" id="autolocton-empty-card">
+                    <p class="text-muted" id="autolocton-empty-text" style="margin: 16px 0;">Chưa có kết quả lọc tồn tự động nào. Hãy cấu hình lịch hoặc bấm <strong>Chạy tự động ngay</strong> trong mục Cài đặt.</p>
+                </section>
+
+                <!-- Auto Locton Result Table -->
+                <section class="surface-card surface-card--padded" id="autolocton-table-card" style="display: none;">
+                    <div class="tab-bar">
+                        <button type="button" class="tab-btn active" id="tab-autolocton-3">
+                            Bảng 1: Tồn thực tế tại BC (<span id="autolocton-count-tab3">0</span>)
+                        </button>
+                        <button type="button" class="tab-btn" id="tab-autolocton-1">
+                            Bảng 2: Bưu gửi tồn thực tế (<span id="autolocton-count-tab1">0</span>)
+                        </button>
+                        <button type="button" class="tab-btn" id="tab-autolocton-4">
+                            Bảng 3: Tồn theo bưu tá (<span id="autolocton-count-tab4">0</span>)
+                        </button>
+                        <button type="button" class="tab-btn" id="tab-autolocton-2">
+                            Bảng 4: Trạng thái khác (<span id="autolocton-count-tab2">0</span>)
+                        </button>
+                    </div>
+
+                    <div id="autolocton-filter-toolbar" class="locton-filter-toolbar">
+                        <div class="filter-group">
+                            <label for="autolocton-filter-bc">Bưu cục phát</label>
+                            <select id="autolocton-filter-bc" class="input-field input-field--compact">
+                                <option value="">Tất cả bưu cục</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="autolocton-filter-tgt">Thời gian tồn</label>
+                            <select id="autolocton-filter-tgt" class="input-field input-field--compact">
+                                <option value="">Tất cả thời gian</option>
+                                <option value="14">≥14 ngày</option>
+                                <option value="7">≥7 ngày</option>
+                                <option value="5">≥5 ngày</option>
+                                <option value="3">≥3 ngày</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="autolocton-filter-status">Trạng thái</label>
+                            <select id="autolocton-filter-status" class="input-field input-field--compact">
+                                <option value="">Tất cả trạng thái</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="autolocton-filter-cod">Tiền COD</label>
+                            <select id="autolocton-filter-cod" class="input-field input-field--compact">
+                                <option value="">Tất cả mức COD</option>
+                                <option value="has_cod">Có thu COD (&gt; 0 đ)</option>
+                                <option value="no_cod">Không có COD (= 0 đ)</option>
+                                <option value="cod_ge_1m">COD ≥ 1.000.000 đ</option>
+                                <option value="cod_ge_5m">COD ≥ 5.000.000 đ</option>
+                            </select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="autolocton-search-input">Tìm nhanh</label>
+                            <input type="text" id="autolocton-search-input" class="input-field input-field--compact" placeholder="Mã BG, bưu cục, bưu tá...">
+                        </div>
+                        <div class="filter-group filter-group--action">
+                            <button type="button" id="btn-autolocton-reset-filters" class="btn btn-secondary btn-sm btn-block" title="Xóa tất cả bộ lọc">
+                                <i class="fa-solid fa-rotate-left"></i> Đặt lại
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="table-container table-container--scroll">
+                        <table class="table" id="autolocton-table">
+                            <thead id="autolocton-thead"></thead>
+                            <tbody id="autolocton-tbody"></tbody>
+                        </table>
+                    </div>
+
+                    <div class="pagination-container pagination-container--flush">
+                        <div class="pagination-left">
+                            <div class="pagination-info" id="autolocton-pagination-info">Hiển thị 0 - 0 trong tổng số 0 bản ghi</div>
+                            <div class="page-size-selector">
+                                <label for="autolocton-page-size">Hiển thị</label>
+                                <select id="autolocton-page-size" class="input-field input-field--compact">
+                                    <option value="20">20 dòng</option>
+                                    <option value="50" selected>50 dòng</option>
+                                    <option value="100">100 dòng</option>
+                                    <option value="200">200 dòng</option>
+                                    <option value="500">500 dòng</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="pagination-buttons">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-autolocton-prev" disabled><i class="fa-solid fa-chevron-left"></i> Trước</button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-autolocton-next" disabled>Sau <i class="fa-solid fa-chevron-right"></i></button>
                         </div>
                     </div>
                 </section>
@@ -1049,6 +1233,73 @@
                                 <label class="checkbox-item"><input type="checkbox" id="cfg-col-5" value="≥5 ngày"><span>≥5 ngày</span></label>
                                 <label class="checkbox-item"><input type="checkbox" id="cfg-col-7" value="≥7 ngày"><span>≥7 ngày</span></label>
                                 <label class="checkbox-item"><input type="checkbox" id="cfg-col-14" value="≥14 ngày"><span>≥14 ngày</span></label>
+                            </div>
+                        </div>
+
+                        <div class="surface-card surface-card--padded" id="settings-schedule-card">
+                            <div class="card-header card-header--flush">
+                                <h2>3. Lịch tự động lấy hàng tồn, Định vị &amp; Đối soát lọc tồn hằng ngày</h2>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label" for="cfg-crawl-times">Giờ tự động lấy hàng tồn hằng ngày (HH:MM, cách nhau bằng dấu phẩy)</label>
+                                <input type="text" id="cfg-crawl-times" class="input-field" placeholder="05:00, 12:00, 18:00" value="05:00, 12:00, 18:00">
+                                <span class="form-help">Hệ thống tự động đồng bộ dữ liệu tồn từ Power BI vào các khung giờ trên (theo múi giờ Việt Nam).</span>
+                            </div>
+
+                            <h3 class="subsection-heading">Tự động định vị &amp; đối soát lọc tồn hằng ngày</h3>
+                            <div class="form-group">
+                                <label class="checkbox-item" style="display: inline-flex; width: auto;">
+                                    <input type="checkbox" id="cfg-auto-export-enabled">
+                                    <span>Bật tự động: Lấy tồn → Tự động định vị VNPost → Đối soát lọc tồn hằng ngày</span>
+                                </label>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label" for="cfg-auto-export-times">Giờ tự động chạy định vị &amp; lọc tồn hằng ngày (HH:MM, cách nhau bằng dấu phẩy)</label>
+                                <input type="text" id="cfg-auto-export-times" class="input-field" placeholder="08:00, 14:00" value="08:00">
+                                <span class="form-help">Nên đặt sau giờ lấy hàng tồn khoảng 5–10 phút. Hệ thống sẽ tự động giải captcha tạo luồng VNPost nếu cần, định vị và đối soát lọc tồn.</span>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">Chọn mốc Thời gian tồn cần tự động định vị &amp; lọc tồn (để trống = tất cả)</label>
+                                <div class="checkbox-grid" id="cfg-auto-export-ages">
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="<1 ngày"><span>&lt;1 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥1 ngày"><span>≥1 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥1.5 ngày"><span>≥1.5 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥2 ngày"><span>≥2 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥3 ngày"><span>≥3 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥4 ngày"><span>≥4 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥5 ngày"><span>≥5 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥7 ngày"><span>≥7 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-export-age" value="≥14 ngày"><span>≥14 ngày</span></label>
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label class="form-label">Mốc tồn hiển thị mặc định trên tab Lọc tồn tự động (để trống = hiển thị tất cả mốc có dữ liệu)</label>
+                                <div class="checkbox-grid" id="cfg-auto-display-ages">
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="<1 ngày"><span>&lt;1 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥1 ngày"><span>≥1 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥1.5 ngày"><span>≥1.5 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥2 ngày"><span>≥2 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥3 ngày"><span>≥3 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥4 ngày"><span>≥4 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥5 ngày"><span>≥5 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥7 ngày"><span>≥7 ngày</span></label>
+                                    <label class="checkbox-item"><input type="checkbox" class="cfg-display-age" value="≥14 ngày"><span>≥14 ngày</span></label>
+                                </div>
+                            </div>
+
+                            <div class="form-group" style="margin-top: 12px;">
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;">
+                                    <label class="form-label" style="margin: 0;">Kết quả đối soát lọc tồn tự động gần đây</label>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="btn-run-auto-export-now">
+                                        <i class="fa-solid fa-play"></i> Chạy tự động ngay
+                                    </button>
+                                </div>
+                                <div id="auto-locton-status-bar" class="text-muted" style="font-size: 13px; margin-bottom: 8px;"></div>
+                                <div id="auto-exports-list" class="text-muted" style="font-size: 13px;">Chưa có kết quả đối soát tự động nào.</div>
                             </div>
                         </div>
 

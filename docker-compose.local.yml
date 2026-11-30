@@ -17,6 +17,11 @@ services:
       - DINHVI_BACKEND_URL=${DINHVI_BACKEND_URL:-http://vnp-dinhvi-backend:5000}
       - POWERBI_URL=${POWERBI_URL:-https://app.powerbi.com/view?r=eyJrIjoiNjk5OGZhNDEtZTc3NC00ODgyLThlYjAtZGE3MTUyY2Q1ZmYzIiwidCI6IjRkNmQ2N2FlLTViNTUtNDJhYy05ZGFhLTkzOTk3Yzc3YTg3YSIsImMiOjEwfQ==}
       - JWT_SECRET=${JWT_SECRET:-vnpost-excel-exporter-jwt-secret-key-2026-dynamic-secure}
+      # Cấu hình AI giải captcha tự động tạo luồng (có thể sửa trực tiếp hoặc truyền qua .env)
+      - CAPTCHA_AI_URL=${CAPTCHA_AI_URL:-https://api.xah.io/v1/chat/completions}
+      - CAPTCHA_AI_MODEL=${CAPTCHA_AI_MODEL:-pandaka/deepseek-v4.1-flash-1017}
+      - CAPTCHA_AI_API_KEY=${CAPTCHA_AI_API_KEY:-}
+      - CAPTCHA_AI_TIMEOUT=${CAPTCHA_AI_TIMEOUT:-120}
     networks:
       - bdld-vnp-network
 
