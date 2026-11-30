@@ -3035,9 +3035,21 @@ function initSettingsView() {
             const crawlInput = document.getElementById("cfg-crawl-times");
             const expEnabled = document.getElementById("cfg-auto-export-enabled");
             const expTimes = document.getElementById("cfg-auto-export-times");
+            const expThreads = document.getElementById("cfg-auto-export-threads");
+            const expThreadsHelp = document.getElementById("cfg-auto-export-threads-help");
+            const maxAllowedThreads = Math.max(1, parseInt(data.account_concurrency_limit, 10) || 10);
+            if (expThreads) {
+                expThreads.max = String(maxAllowedThreads);
+                expThreads.dataset.maxAllowed = String(maxAllowedThreads);
+            }
+            if (expThreadsHelp) {
+                const svcLabel = data.service_username ? `tài khoản ${data.service_username}` : "tài khoản chạy tự động";
+                expThreadsHelp.textContent = `Tối đa ${maxAllowedThreads} luồng (theo giới hạn của ${svcLabel}). Hệ thống sẽ tự động kết nối đủ số luồng này khi chạy định vị tự động.`;
+            }
             if (crawlInput && !autoLoctonPollTimer && Array.isArray(data.crawl_times)) crawlInput.value = data.crawl_times.join(", ");
             if (expEnabled && !autoLoctonPollTimer) expEnabled.checked = !!data.auto_export_enabled;
             if (expTimes && !autoLoctonPollTimer && Array.isArray(data.auto_export_times)) expTimes.value = data.auto_export_times.join(", ");
+            if (expThreads && !autoLoctonPollTimer) expThreads.value = String(Math.min(parseInt(data.auto_export_threads, 10) || 3, maxAllowedThreads));
             if (!autoLoctonPollTimer) {
                 const selectedAges = new Set(data.auto_export_loai_ton || []);
                 document.querySelectorAll(".cfg-export-age").forEach(cb => {
@@ -3136,10 +3148,17 @@ function initSettingsView() {
             const crawlInput = document.getElementById("cfg-crawl-times");
             const expEnabled = document.getElementById("cfg-auto-export-enabled");
             const expTimes = document.getElementById("cfg-auto-export-times");
+            const expThreads = document.getElementById("cfg-auto-export-threads");
             if (submitUser.role === "admin" && crawlInput && expEnabled && expTimes) {
                 const parseTimes = (raw) => raw.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
                 const selectedExportAges = Array.from(document.querySelectorAll(".cfg-export-age:checked")).map(cb => cb.value);
                 const selectedDisplayAges = Array.from(document.querySelectorAll(".cfg-display-age:checked")).map(cb => cb.value);
+                const maxAllowed = parseInt(expThreads?.dataset.maxAllowed || expThreads?.max || "10", 10) || 10;
+                const threadsVal = parseInt(expThreads?.value || "3", 10);
+                if (isNaN(threadsVal) || threadsVal < 1 || threadsVal > maxAllowed) {
+                    showToast(`Số luồng định vị tự động phải nằm trong khoảng 1 - ${maxAllowed}.`, "warning");
+                    return;
+                }
                 try {
                     const res = await fetch("/api/schedule-config", {
                         method: "POST",
@@ -3149,7 +3168,8 @@ function initSettingsView() {
                             auto_export_enabled: expEnabled.checked,
                             auto_export_times: parseTimes(expTimes.value),
                             auto_export_loai_ton: selectedExportAges,
-                            auto_locton_default_ages: selectedDisplayAges
+                            auto_locton_default_ages: selectedDisplayAges,
+                            auto_export_threads: threadsVal
                         })
                     });
                     const data = await res.json().catch(() => ({}));

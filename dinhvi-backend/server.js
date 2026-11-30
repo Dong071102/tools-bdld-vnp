@@ -21,7 +21,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'vnpost-excel-exporter-jwt-secret-key-2026-dynamic-secure';
 const BATCH_SIZE = 500;
-const MAX_SESSIONS = 5;
+const MAX_SESSIONS = 10;
 const TRACE_URL = 'https://bccp.vnpost.vn/BCCP.aspx?act=TraceListv2';
 
 app.use(cors());
@@ -341,7 +341,7 @@ async function upsertVnpostSession(req, res, { requireValidIndex = false, auto =
   if (requireValidIndex) {
     idx = parseInt(sessionIndex, 10);
     if (isNaN(idx) || idx < 0 || idx >= MAX_SESSIONS) {
-      return res.status(400).json({ error: 'Chỉ số luồng không hợp lệ (0-4).' });
+      return res.status(400).json({ error: `Chỉ số luồng không hợp lệ (0-${MAX_SESSIONS - 1}).` });
     }
   } else if (sessionIndex !== undefined && sessionIndex !== null) {
     idx = parseInt(sessionIndex, 10);
@@ -505,7 +505,7 @@ app.post('/api/vnpost/login', authenticateToken, async (req, res) => {
 // --- EXPORT ENDPOINTS ---
 
 app.post('/api/export', authenticateToken, async (req, res) => {
-  const { codes } = req.body;
+  const { codes, maxConcurrency } = req.body;
   if (!Array.isArray(codes) || codes.length === 0) {
     return res.status(400).json({ error: 'Danh sách mã gửi trống.' });
   }
@@ -515,31 +515,59 @@ app.post('/api/export', authenticateToken, async (req, res) => {
   }
 
   try {
-    const user = await get(`SELECT vnpost_cookie FROM users WHERE username = ?`, [req.user.username]);
+    const user = await get(`SELECT vnpost_cookie, concurrency_limit FROM users WHERE username = ?`, [req.user.username]);
     if (!user?.vnpost_cookie) {
       return res.status(400).json({ error: 'Bạn chưa cấu hình Cookie VNPost hoặc phiên đã hết hạn. Hãy vào phần Cài đặt.' });
     }
 
-    const cookiesArray = parseCookiesArray(user.vnpost_cookie);
-    const primaryCookie = cookiesArray[0] || user.vnpost_cookie;
-    const excelBuffers = [];
+    const cookiesArray = parseCookiesArray(user.vnpost_cookie).filter(Boolean);
+    const activeFlags = await Promise.all(cookiesArray.map(c => checkVnpostCookieActive(c)));
+    const activeCookies = cookiesArray.filter((_, idx) => activeFlags[idx]);
+    if (activeCookies.length === 0) {
+      return res.status(401).json({ error: 'Phiên đăng nhập VNPost hết hạn hoặc không có luồng nào đang hoạt động.' });
+    }
 
+    const accountLimit = Math.max(1, Math.min(MAX_SESSIONS, parseInt(user.concurrency_limit, 10) || 3));
+    const reqLimit = parseInt(maxConcurrency, 10);
+    const effectiveLimit = (!isNaN(reqLimit) && reqLimit > 0)
+      ? Math.min(reqLimit, accountLimit)
+      : accountLimit;
+    const workerCookies = activeCookies.slice(0, effectiveLimit);
+
+    const chunks = [];
     for (let i = 0; i < cleanCodes.length; i += BATCH_SIZE) {
-      const batchCodes = cleanCodes.slice(i, i + BATCH_SIZE);
-      try {
-        excelBuffers.push(await exportBatchFromVnpost(batchCodes, primaryCookie));
-      } catch (err) {
-        console.error(`[Export] Lỗi tải lô ${Math.floor(i / BATCH_SIZE) + 1}:`, err.message);
-        if (err.message.includes('Phiên đăng nhập VNPost hết hạn')) {
-          return res.status(401).json({ error: err.message });
+      chunks.push(cleanCodes.slice(i, i + BATCH_SIZE));
+    }
+
+    const excelBuffers = new Array(chunks.length).fill(null);
+    let nextIdx = 0;
+    let sessionExpiredErr = null;
+    const workerCount = Math.min(workerCookies.length, chunks.length);
+    console.log(`[Export] ${req.user.username}: ${cleanCodes.length} mã (${chunks.length} lô), chạy song song ${workerCount} luồng.`);
+
+    const runWorker = async (workerId) => {
+      const cookie = workerCookies[workerId];
+      while (nextIdx < chunks.length && !sessionExpiredErr) {
+        const batchIdx = nextIdx++;
+        try {
+          excelBuffers[batchIdx] = await exportBatchFromVnpost(chunks[batchIdx], cookie);
+        } catch (err) {
+          console.error(`[Export] Luồng ${workerId + 1} lỗi tải lô ${batchIdx + 1}:`, err.message);
+          if (err.message.includes('Phiên đăng nhập VNPost hết hạn')) {
+            sessionExpiredErr = err.message;
+          }
         }
       }
-    }
+    };
 
-    if (excelBuffers.length === 0) {
+    await Promise.all(Array.from({ length: workerCount }, (_, i) => runWorker(i)));
+
+    const validBuffers = excelBuffers.filter(Boolean);
+    if (validBuffers.length === 0) {
+      if (sessionExpiredErr) return res.status(401).json({ error: sessionExpiredErr });
       return res.status(500).json({ error: 'Tất cả các lô xuất dữ liệu đều thất bại từ VNPost.' });
     }
-    const merged = await mergeExcelBuffers(excelBuffers);
+    const merged = await mergeExcelBuffers(validBuffers);
     if (!merged) return res.status(500).json({ error: 'Gộp dữ liệu Excel thất bại.' });
     return sendMergedExcel(res, merged);
   } catch (err) {

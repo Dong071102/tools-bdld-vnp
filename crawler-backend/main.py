@@ -77,6 +77,7 @@ DEFAULT_SCHEDULE_CONFIG = {
     "auto_export_times": ["08:00"],
     "auto_export_loai_ton": ["≥3 ngày", "≥4 ngày", "≥5 ngày", "≥7 ngày", "≥14 ngày"],
     "auto_locton_default_ages": [],
+    "auto_export_threads": 3,
 }
 
 app = FastAPI(title="Lâm Đồng Power BI Dashboard Clone")
@@ -281,6 +282,7 @@ def get_schedule_config() -> dict:
         "auto_export_times": list(DEFAULT_SCHEDULE_CONFIG["auto_export_times"]),
         "auto_export_loai_ton": list(DEFAULT_SCHEDULE_CONFIG["auto_export_loai_ton"]),
         "auto_locton_default_ages": list(DEFAULT_SCHEDULE_CONFIG["auto_locton_default_ages"]),
+        "auto_export_threads": int(DEFAULT_SCHEDULE_CONFIG["auto_export_threads"]),
     }
     try:
         conn = get_connection(with_db=True)
@@ -301,6 +303,8 @@ def get_schedule_config() -> dict:
                             cfg["auto_export_loai_ton"] = stored["auto_export_loai_ton"]
                         if isinstance(stored.get("auto_locton_default_ages"), list):
                             cfg["auto_locton_default_ages"] = stored["auto_locton_default_ages"]
+                        if isinstance(stored.get("auto_export_threads"), int) and stored["auto_export_threads"] >= 1:
+                            cfg["auto_export_threads"] = stored["auto_export_threads"]
         finally:
             conn.close()
     except Exception as e:
@@ -417,7 +421,7 @@ def _get_vnpost_service_user():
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT TOP 1 id, username, role
+                SELECT TOP 1 id, username, role, concurrency_limit
                 FROM users
                 WHERE vnpost_username IS NOT NULL AND LTRIM(RTRIM(vnpost_username)) <> ''
                   AND vnpost_password IS NOT NULL AND LTRIM(RTRIM(vnpost_password)) <> ''
@@ -427,7 +431,12 @@ def _get_vnpost_service_user():
             row = cursor.fetchone()
             if not row:
                 return None
-            return {"id": row[0], "username": row[1], "role": row[2]}
+            return {
+                "id": row[0],
+                "username": row[1],
+                "role": row[2],
+                "concurrency_limit": max(1, int(row[3] or 3)),
+            }
     finally:
         conn.close()
 
@@ -490,26 +499,46 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
 
             st_res = requests.get(f"{DINHVI_BACKEND_URL}/api/vnpost/sessions-status", headers=auth_headers, timeout=30)
             sessions = st_res.json().get("sessions", []) if st_res.ok else []
-            has_active = any(s.get("active") for s in sessions)
-            if not has_active:
-                auto_locton_state["progress"] = 28
-                auto_locton_state["step"] = "Bước 2/3: Đang tự động giải captcha kết nối luồng VNPost..."
-                auto_res = requests.post(
-                    f"{DINHVI_BACKEND_URL}/api/vnpost/auto-session",
-                    headers=auth_headers,
-                    json={"sessionIndex": 0},
-                    timeout=300,
-                )
-                if not auto_res.ok:
-                    err_msg = auto_res.json().get("error") if auto_res.headers.get("content-type", "").startswith("application/json") else auto_res.text[:200]
-                    raise RuntimeError(f"Tự động kết nối luồng VNPost thất bại: {err_msg}")
+            cfg_now = get_schedule_config()
+            account_limit = svc_user["concurrency_limit"]
+            target_threads = max(1, min(int(cfg_now.get("auto_export_threads") or 1), account_limit))
+            active_indices = {s.get("index") for s in sessions if s.get("active")}
 
+            if len(active_indices) < target_threads:
+                for slot_idx in range(account_limit):
+                    if len(active_indices) >= target_threads:
+                        break
+                    if slot_idx in active_indices:
+                        continue
+                    auto_locton_state["progress"] = min(40, 22 + len(active_indices) * 4)
+                    auto_locton_state["step"] = (
+                        f"Bước 2/3: Đang tự động giải captcha kết nối luồng {slot_idx + 1} "
+                        f"({len(active_indices)}/{target_threads} luồng hoạt động)..."
+                    )
+                    auto_res = requests.post(
+                        f"{DINHVI_BACKEND_URL}/api/vnpost/auto-session",
+                        headers=auth_headers,
+                        json={"sessionIndex": slot_idx},
+                        timeout=300,
+                    )
+                    if auto_res.ok:
+                        active_indices.add(slot_idx)
+                    else:
+                        err_msg = auto_res.json().get("error") if auto_res.headers.get("content-type", "").startswith("application/json") else auto_res.text[:200]
+                        logger.warning(f"Auto-connect slot {slot_idx + 1} failed: {err_msg}")
+                        if len(active_indices) == 0 and slot_idx == account_limit - 1:
+                            raise RuntimeError(f"Tự động kết nối luồng VNPost thất bại: {err_msg}")
+
+            if len(active_indices) == 0:
+                raise RuntimeError("Không thể kết nối luồng VNPost nào để chạy định vị.")
+
+            use_threads = min(len(active_indices), target_threads)
             auto_locton_state["progress"] = 45
-            auto_locton_state["step"] = f"Bước 2/3: Đang tải dữ liệu định vị cho {len(item_codes)} bưu gửi..."
+            auto_locton_state["step"] = f"Bước 2/3: Đang định vị {len(item_codes)} bưu gửi ({use_threads} luồng song song)..."
             exp_res = requests.post(
                 f"{DINHVI_BACKEND_URL}/api/export",
                 headers=auth_headers,
-                json={"codes": item_codes},
+                json={"codes": item_codes, "maxConcurrency": use_threads},
                 timeout=600,
             )
             if not exp_res.ok:
@@ -1794,13 +1823,19 @@ class ScheduleConfigRequest(BaseModel):
     auto_export_times: list[str] = ["08:00"]
     auto_export_loai_ton: list[str] = []
     auto_locton_default_ages: list[str] = []
+    auto_export_threads: int = 3
 
 
 @app.get("/api/schedule-config")
 def api_get_schedule_config(_user: dict = Depends(get_current_user)):
     cfg = get_schedule_config()
+    svc_user = _get_vnpost_service_user()
+    account_limit = svc_user["concurrency_limit"] if svc_user else 10
+    cfg["auto_export_threads"] = max(1, min(int(cfg.get("auto_export_threads") or 1), account_limit))
     return {
         **cfg,
+        "account_concurrency_limit": account_limit,
+        "service_username": svc_user["username"] if svc_user else "",
         "status": dict(auto_locton_state),
         "recent_exports": list_recent_auto_exports(),
     }
@@ -1819,6 +1854,14 @@ def api_save_schedule_config(req: ScheduleConfigRequest, _admin: dict = Depends(
     if req.auto_export_enabled and not auto_export_times:
         raise HTTPException(status_code=400, detail="Khi bật tự động đối soát lọc tồn hằng ngày, cần ít nhất 1 mốc giờ chạy.")
 
+    svc_user = _get_vnpost_service_user()
+    account_limit = svc_user["concurrency_limit"] if svc_user else 10
+    if req.auto_export_threads < 1 or req.auto_export_threads > account_limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Số luồng tự động phải từ 1 đến {account_limit} (theo giới hạn của tài khoản {svc_user['username'] if svc_user else 'hệ thống'}).",
+        )
+
     valid_ages = set(AGE_ORDER)
     loai_ton = [v for v in req.auto_export_loai_ton if v in valid_ages]
     default_display_ages = [v for v in req.auto_locton_default_ages if v in valid_ages]
@@ -1829,10 +1872,13 @@ def api_save_schedule_config(req: ScheduleConfigRequest, _admin: dict = Depends(
         "auto_export_times": auto_export_times,
         "auto_export_loai_ton": loai_ton,
         "auto_locton_default_ages": default_display_ages,
+        "auto_export_threads": int(req.auto_export_threads),
     })
     logger.info(f"Updated daily schedule config: {saved}")
     return {
         **saved,
+        "account_concurrency_limit": account_limit,
+        "service_username": svc_user["username"] if svc_user else "",
         "status": dict(auto_locton_state),
         "recent_exports": list_recent_auto_exports(),
         "message": "Đã lưu cấu hình lịch tự động.",
