@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.git
+.gitignore
+auto_exports/
+raw_pbi_response.json
+test_*.py
+alter_db.py
+stack.yml
+skills-lock.json
