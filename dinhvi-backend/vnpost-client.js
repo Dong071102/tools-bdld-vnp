@@ -246,9 +246,9 @@ export async function exportBatchFromVnpost(codes, cookieStringOrMap) {
   return bytes;
 }
 
-function decodeHtmlEntities(str) {
+function decodeHtmlEntities(str, preserveNewlines = false) {
   if (!str) return '';
-  return str
+  let out = str
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -256,13 +256,26 @@ function decodeHtmlEntities(str) {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  if (preserveNewlines) {
+    return out
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(line => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 function stripTags(html) {
-  return decodeHtmlEntities((html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ' '));
+  return decodeHtmlEntities(
+    (html || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' '),
+    true
+  );
 }
 
 function parseTraceDetailHtml(html, itemCode) {

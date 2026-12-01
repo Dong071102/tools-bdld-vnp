@@ -2127,8 +2127,8 @@ async function runExportLocalization({ autoDownload = true } = {}) {
             throw new Error("Thư viện SheetJS (XLSX) chưa được tải.");
         }
         if (buffers.length === 1) {
-            return new Blob([buffers[0]], { 
-                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" 
+            return new Blob([buffers[0]], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             });
         }
 
@@ -2169,8 +2169,8 @@ async function runExportLocalization({ autoDownload = true } = {}) {
         const newWs = window.XLSX.utils.aoa_to_sheet(mergedRows);
         window.XLSX.utils.book_append_sheet(newWb, newWs, "DanhSachBuuGui");
         const outBytes = window.XLSX.write(newWb, { bookType: "xlsx", type: "array" });
-        return new Blob([outBytes], { 
-            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" 
+        return new Blob([outBytes], {
+            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         });
     };
 
@@ -2230,7 +2230,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
                 try {
                     const errData = await mergeRes.json();
                     if (errData && errData.error) errorMsg = errData.error;
-                } catch (e) {}
+                } catch (e) { }
                 throw new Error(errorMsg);
             }
         }
@@ -3352,7 +3352,7 @@ function renderBcktItemsList() {
     let items = cachedBcktData.bckt_items || [];
 
     if (searchVal) {
-        items = items.filter(i => 
+        items = items.filter(i =>
             (i.item_code && i.item_code.toLowerCase().includes(searchVal)) ||
             (i.pos_name && i.pos_name.toLowerCase().includes(searchVal)) ||
             (i.status_name && i.status_name.toLowerCase().includes(searchVal))
@@ -3528,7 +3528,7 @@ function updatePosConfigStats() {
     const activeItems = activeList.reduce((sum, c) => sum + (c.item_count || 0), 0);
 
     const badgeText = `Hiển thị: ${activeCount}/${total} bưu cục (${formatNumber(activeItems)} đơn)`;
-    
+
     // Update badge in settings panel
     const panelBadge = document.getElementById("pos-cfg-stats-badge");
     if (panelBadge) panelBadge.textContent = badgeText;
@@ -4270,7 +4270,7 @@ function hasTargetBcPrefix(vt) {
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .replace(/đ/g, 'd');
     const targetLocations = [
-        'lam dong', 'da lat', 'bao loc', 'duc trong', 'di linh', 'don duong', 
+        'lam dong', 'da lat', 'bao loc', 'duc trong', 'di linh', 'don duong',
         'lam ha', 'bao lam', 'cat tien', 'da huoai', 'da teh', 'dam rong',
         'dak nong', 'dac nong', 'gia nghia', 'dak r lap', 'dak mil', 'cu jut', 'krong no',
         'binh thuan', 'phan thiet', 'la gi', 'ham thuan', 'bac binh', 'tuy phong'
@@ -4284,8 +4284,8 @@ function hasTargetBcPrefix(vt) {
 function isSpecialTransitStatus(status) {
     if (!status) return false;
     const s = String(status).trim().toLowerCase();
-    return s.includes('xác nhận đi') || s.includes('xac nhan di') || 
-           s.includes('đóng chuyến thư') || s.includes('dong chuyen thu');
+    return s.includes('xác nhận đi') || s.includes('xac nhan di') ||
+        s.includes('đóng chuyến thư') || s.includes('dong chuyen thu');
 }
 
 function shouldExcludeItem(status, location) {
@@ -4415,8 +4415,8 @@ function populateLoctonFilters(sourceList) {
 
     // Thu thập trạng thái từ tab hiện tại (hoặc từ cả 2 bảng nếu đang ở Bảng 3)
     const statusSources = (loctonActiveTab === 1) ? (loctonData.bang1 || [])
-                        : (loctonActiveTab === 2) ? (loctonData.bang2 || [])
-                        : [...(loctonData.bang1 || []), ...(loctonData.bang2 || [])];
+        : (loctonActiveTab === 2) ? (loctonData.bang2 || [])
+            : [...(loctonData.bang1 || []), ...(loctonData.bang2 || [])];
 
     statusSources.forEach(row => {
         let st = String(row['Trạng thái hiện tại'] || row['Trạng thái cuối cùng'] || '').trim();
@@ -4971,8 +4971,8 @@ async function handleLoctonProcess() {
         // Ưu tiên xử lý trực tiếp trên trình duyệt bằng SheetJS với hiệu ứng chuyển bước sinh động
         if (typeof window.XLSX !== 'undefined') {
             result = await processExcelLocTonInBrowser(
-                loctonHangtonFile, 
-                loctonDinhViFile, 
+                loctonHangtonFile,
+                loctonDinhViFile,
                 (step, pct, title, sub) => {
                     setLoctonProgress(pct, title, sub, step);
                     if (btnProcess) {
@@ -5167,7 +5167,7 @@ function renderLoctonTable() {
 
         // 5. Tìm nhanh (full-text search)
         if (loctonSearchText) {
-            const match = Object.values(row).some(val => 
+            const match = Object.values(row).some(val =>
                 String(val !== null && val !== undefined ? val : "").toLowerCase().includes(loctonSearchText)
             );
             if (!match) return false;
@@ -5405,7 +5405,7 @@ async function openTraceItemModal(itemCode) {
         }
 
         const formatDetailCellHtml = (rawText) => {
-            const safe = escapeTraceHtml(rawText || "");
+            const safe = escapeTraceHtml(rawText || "").replace(/\n/g, "<br>");
             const colonIdx = safe.indexOf(":");
             if (colonIdx > 0 && colonIdx <= 42) {
                 const lbl = safe.slice(0, colonIdx + 1);
@@ -5421,7 +5421,7 @@ async function openTraceItemModal(itemCode) {
                 const imgSrc = s.slice(7);
                 return `<img src="${escapeTraceHtml(imgSrc)}" alt="Barcode" style="max-height: 44px; max-width: 100%; display: block; margin: 0 auto;" />`;
             }
-            let safe = escapeTraceHtml(s);
+            let safe = escapeTraceHtml(s).replace(/\n/g, "<br>");
             safe = safe.replace(new RegExp(escapeTraceHtml(cleanCode), "g"), `<span class="trace-bccp-code-highlight">${escapeTraceHtml(cleanCode)}</span>`);
             safe = safe.replace(/(\[COD\]|1900\s*545481)/g, `<span class="trace-bccp-code-highlight">$1</span>`);
             return safe;
@@ -5470,7 +5470,7 @@ async function openTraceItemModal(itemCode) {
             data.tables.forEach(tbl => {
                 const headHtml = (tbl.headers || []).map(h => `<th style="font-size: 11px; padding: 7px 8px; white-space: nowrap;">${escapeTraceHtml(h)}</th>`).join("");
                 const rowsHtml = (tbl.rows || []).length > 0
-                    ? tbl.rows.map(r => `<tr>${r.map(c => `<td style="font-size: 12px; padding: 7px 8px;">${escapeTraceHtml(c)}</td>`).join("")}</tr>`).join("")
+                    ? tbl.rows.map(r => `<tr>${r.map(c => `<td style="font-size: 12px; padding: 7px 8px; line-height: 1.5;">${escapeTraceHtml(c).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`).join("")
                     : `<tr><td colspan="${Math.max(1, (tbl.headers || []).length)}" class="text-center text-muted" style="padding: 14px;">Không có dữ liệu</td></tr>`;
                 sections.push(`
                     <div class="trace-section-title">${escapeTraceHtml(tbl.title || "Hành trình bưu gửi")}</div>
@@ -6734,7 +6734,7 @@ function renderThongKeCharts(timelineTrend, ageBreakdown, topPostmen, customerGr
                     },
                     tooltip: {
                         callbacks: {
-                            label: function(ctx) {
+                            label: function (ctx) {
                                 if (ctx.datasetIndex === 0) {
                                     return ` Tồn: ${ctx.parsed.y.toLocaleString("vi-VN")} bưu gửi`;
                                 }
@@ -6755,7 +6755,7 @@ function renderThongKeCharts(timelineTrend, ageBreakdown, topPostmen, customerGr
                         grid: { color: "rgba(148, 163, 184, 0.12)" },
                         ticks: {
                             font: { size: 11 },
-                            callback: val => val >= 1000 ? `${(val/1000).toFixed(1)}k` : val
+                            callback: val => val >= 1000 ? `${(val / 1000).toFixed(1)}k` : val
                         }
                     },
                     y1: {
@@ -6825,7 +6825,7 @@ function renderThongKeCharts(timelineTrend, ageBreakdown, topPostmen, customerGr
                     },
                     tooltip: {
                         callbacks: {
-                            label: function(ctx) {
+                            label: function (ctx) {
                                 const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
                                 const val = ctx.parsed;
                                 const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
@@ -6962,7 +6962,7 @@ function renderThongKeCharts(timelineTrend, ageBreakdown, topPostmen, customerGr
                     },
                     tooltip: {
                         callbacks: {
-                            label: function(ctx) {
+                            label: function (ctx) {
                                 const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
                                 const val = ctx.parsed;
                                 const pct = total > 0 ? ((val / total) * 100).toFixed(1) : 0;
@@ -7050,7 +7050,7 @@ function renderThongKeMatrixRows(list) {
         }
 
         // Pos type badge
-        const typeBadge = item.pos_type === "BCP" 
+        const typeBadge = item.pos_type === "BCP"
             ? `<span style="background: rgba(16,185,129,0.12); color: #10b981; font-weight: 700; font-size: 11px; padding: 2px 6px; border-radius: 4px;">BCP</span>`
             : `<span style="background: rgba(59,130,246,0.12); color: #3b82f6; font-weight: 700; font-size: 11px; padding: 2px 6px; border-radius: 4px;">BCKT</span>`;
 
@@ -7092,7 +7092,7 @@ function renderThongKeMatrixRows(list) {
 
 // --- DRILL-DOWN MODAL LOGIC ---
 
-window.openDrilldownModal = function(params) {
+window.openDrilldownModal = function (params) {
     const targetDateInput = document.getElementById("thongke-target-date");
     const targetDate = targetDateInput ? targetDateInput.value : "";
 
