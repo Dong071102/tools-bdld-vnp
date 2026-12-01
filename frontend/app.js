@@ -5405,7 +5405,8 @@ async function openTraceItemModal(itemCode) {
         }
 
         const formatDetailCellHtml = (rawText) => {
-            const safe = escapeTraceHtml(rawText || "").replace(/\n/g, "<br>");
+            const cleaned = String(rawText || "").replace(/(Mã đơn hàng\/Số hiệu gốc\s*:\s*)\/+/i, "$1");
+            const safe = escapeTraceHtml(cleaned).replace(/\n/g, "<br>");
             const colonIdx = safe.indexOf(":");
             if (colonIdx > 0 && colonIdx <= 42) {
                 const lbl = safe.slice(0, colonIdx + 1);
