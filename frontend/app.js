@@ -1638,7 +1638,7 @@ let sessionPollInterval = null;
 
 function startSessionPolling() {
     if (sessionPollInterval) clearInterval(sessionPollInterval);
-    sessionPollInterval = setInterval(loadSessionsStatus, 5000);
+    sessionPollInterval = setInterval(loadSessionsStatus, 30000);
 }
 
 function stopSessionPolling() {

@@ -48,8 +48,22 @@ function formatCookiesObj(cookiesObj) {
   return Object.entries(cookiesObj).map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
-async function checkVnpostCookieActive(cookieStr) {
+const COOKIE_CACHE_TTL_MS = 60 * 1000;
+const cookieHealthCache = new Map();
+
+function markCookieHealth(cookieStr, active) {
+  if (!cookieStr) return;
+  cookieHealthCache.set(cookieStr, { active: !!active, ts: Date.now() });
+}
+
+async function checkVnpostCookieActive(cookieStr, { force = false } = {}) {
   if (!cookieStr) return false;
+  if (!force) {
+    const cached = cookieHealthCache.get(cookieStr);
+    if (cached && (Date.now() - cached.ts) < COOKIE_CACHE_TTL_MS) {
+      return cached.active;
+    }
+  }
   const formatted = cookieMapToString(updateCookies(cookieStr, {}));
   try {
     const response = await fetch(TRACE_URL, {
@@ -61,8 +75,11 @@ async function checkVnpostCookieActive(cookieStr) {
       signal: AbortSignal.timeout(8000)
     });
     const html = await response.text();
-    return !(html.includes('btnLogin') || html.includes('txtUser') || html.includes('txtUsername'));
+    const active = !(html.includes('btnLogin') || html.includes('txtUser') || html.includes('txtUsername'));
+    markCookieHealth(cookieStr, active);
+    return active;
   } catch {
+    markCookieHealth(cookieStr, false);
     return false;
   }
 }
@@ -368,6 +385,7 @@ async function upsertVnpostSession(req, res, { requireValidIndex = false, auto =
     }
 
     const newCookieStr = formatCookiesObj(result.cookies);
+    markCookieHealth(newCookieStr, true);
     const cookiesArray = parseCookiesArray(user?.vnpost_cookie);
 
     if (requireValidIndex) {
@@ -420,7 +438,7 @@ app.post('/api/vnpost/auto-session', authenticateToken, (req, res) =>
   upsertVnpostSession(req, res, { requireValidIndex: true, auto: true })
 );
 
-// Định vị chi tiết 1 bưu gửi qua BCCP.aspx?act=Trace (tự động giải captcha tạo luồng nếu chưa có luồng sống)
+// Định vị chi tiết 1 bưu gửi qua BCCP.aspx?act=Trace (dùng thẳng cookie sống + cache, tự động tạo luồng nếu hết hạn)
 app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
   const itemCode = String(req.body?.itemCode || '').trim().toUpperCase();
   if (!itemCode) {
@@ -428,65 +446,88 @@ app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
   }
 
   try {
-    // 1. Ưu tiên cookie còn sống của chính user đang đăng nhập
     const selfUser = await get(
       `SELECT username, vnpost_cookie, vnpost_username, vnpost_password FROM users WHERE username = ?`,
       [req.user.username]
     );
-    let activeCookie = null;
-    for (const ck of parseCookiesArray(selfUser?.vnpost_cookie).filter(Boolean)) {
-      if (await checkVnpostCookieActive(ck)) {
-        activeCookie = ck;
-        break;
-      }
-    }
+    const selfCookies = parseCookiesArray(selfUser?.vnpost_cookie).filter(Boolean);
 
-    // 2. Nếu user chưa có luồng sống, mượn luồng còn sống của admin
-    let adminUsers = [];
-    if (!activeCookie) {
-      adminUsers = await all(
-        `SELECT username, vnpost_cookie, vnpost_username, vnpost_password FROM users WHERE role = 'admin'`
-      );
-      for (const adm of adminUsers) {
-        for (const ck of parseCookiesArray(adm.vnpost_cookie).filter(Boolean)) {
-          if (await checkVnpostCookieActive(ck)) {
-            activeCookie = ck;
-            break;
-          }
+    // Ưu tiên cookie đang cached = active của user, rồi đến các cookie khác của user (không cần gọi check trước)
+    const prioritizedSelf = [
+      ...selfCookies.filter(ck => cookieHealthCache.get(ck)?.active === true),
+      ...selfCookies.filter(ck => cookieHealthCache.get(ck)?.active !== true && cookieHealthCache.get(ck)?.active !== false)
+    ];
+
+    for (const ck of prioritizedSelf) {
+      try {
+        const result = await traceItemFromVnpost(itemCode, ck);
+        markCookieHealth(ck, true);
+        return res.json({ success: true, autoConnected: false, ...result });
+      } catch (err) {
+        if (err.message.includes('hết hạn')) {
+          markCookieHealth(ck, false);
+          continue;
         }
-        if (activeCookie) break;
+        throw err;
       }
     }
 
-    // 3. Nếu chưa có luồng nào hoạt động -> tự động giải captcha bằng AI để tạo luồng mới và lưu DB
-    let autoConnected = false;
-    if (!activeCookie) {
-      const credUser = (selfUser?.vnpost_username && selfUser?.vnpost_password)
-        ? selfUser
-        : adminUsers.find(a => a.vnpost_username && a.vnpost_password);
-
-      if (!credUser) {
-        return res.status(401).json({
-          error: 'Chưa có luồng VNPost hoạt động và chưa có tài khoản nào cấu hình mật khẩu VNPost để tự động kết nối.'
-        });
+    // Nếu user chưa có luồng sống, thử mượn luồng còn sống của admin
+    const adminUsers = await all(
+      `SELECT username, vnpost_cookie, vnpost_username, vnpost_password FROM users WHERE role = 'admin'`
+    );
+    const adminCookies = [];
+    for (const adm of adminUsers) {
+      if (adm.username === req.user.username) continue;
+      for (const ck of parseCookiesArray(adm.vnpost_cookie).filter(Boolean)) {
+        adminCookies.push(ck);
       }
+    }
+    const prioritizedAdmin = [
+      ...adminCookies.filter(ck => cookieHealthCache.get(ck)?.active === true),
+      ...adminCookies.filter(ck => cookieHealthCache.get(ck)?.active !== true && cookieHealthCache.get(ck)?.active !== false)
+    ];
 
-      console.log(`[Trace Item] Chưa có luồng sống -> tự động giải captcha tạo luồng cho ${credUser.username}...`);
-      const authHeader = req.headers.authorization || req.query.authorization;
-      const loginRes = await loginWithAutoCaptcha(credUser.vnpost_username, credUser.vnpost_password, authHeader);
-      if (!loginRes.success) {
-        return res.status(401).json({ error: loginRes.error || 'Tự động kết nối luồng VNPost thất bại.' });
+    for (const ck of prioritizedAdmin) {
+      try {
+        const result = await traceItemFromVnpost(itemCode, ck);
+        markCookieHealth(ck, true);
+        return res.json({ success: true, autoConnected: false, ...result });
+      } catch (err) {
+        if (err.message.includes('hết hạn')) {
+          markCookieHealth(ck, false);
+          continue;
+        }
+        throw err;
       }
-
-      activeCookie = formatCookiesObj(loginRes.cookies);
-      const cookiesArray = parseCookiesArray(credUser.vnpost_cookie);
-      cookiesArray[0] = activeCookie;
-      await run(`UPDATE users SET vnpost_cookie = ? WHERE username = ?`, [JSON.stringify(cookiesArray), credUser.username]);
-      autoConnected = true;
     }
 
-    const result = await traceItemFromVnpost(itemCode, activeCookie);
-    return res.json({ success: true, autoConnected, ...result });
+    // Chưa có luồng nào sống -> tự động giải captcha bằng AI để tạo luồng mới và lưu DB
+    const credUser = (selfUser?.vnpost_username && selfUser?.vnpost_password)
+      ? selfUser
+      : adminUsers.find(a => a.vnpost_username && a.vnpost_password);
+
+    if (!credUser) {
+      return res.status(401).json({
+        error: 'Chưa có luồng VNPost hoạt động và chưa có tài khoản nào cấu hình mật khẩu VNPost để tự động kết nối.'
+      });
+    }
+
+    console.log(`[Trace Item] Chưa có luồng sống -> tự động giải captcha tạo luồng cho ${credUser.username}...`);
+    const authHeader = req.headers.authorization || req.query.authorization;
+    const loginRes = await loginWithAutoCaptcha(credUser.vnpost_username, credUser.vnpost_password, authHeader);
+    if (!loginRes.success) {
+      return res.status(401).json({ error: loginRes.error || 'Tự động kết nối luồng VNPost thất bại.' });
+    }
+
+    const freshCookie = formatCookiesObj(loginRes.cookies);
+    markCookieHealth(freshCookie, true);
+    const cookiesArray = parseCookiesArray(credUser.vnpost_cookie);
+    cookiesArray[0] = freshCookie;
+    await run(`UPDATE users SET vnpost_cookie = ? WHERE username = ?`, [JSON.stringify(cookiesArray), credUser.username]);
+
+    const result = await traceItemFromVnpost(itemCode, freshCookie);
+    return res.json({ success: true, autoConnected: true, ...result });
   } catch (err) {
     console.error('[Trace Item Error]:', err.message);
     const status = err.message.includes('hết hạn') ? 401 : 500;
@@ -519,8 +560,9 @@ app.get('/api/vnpost/sessions-status', authenticateToken, async (req, res) => {
     if (cookiesArray.length === 0) {
       return res.json({ sessions: [{ index: 0, active: false }] });
     }
+    const force = req.query.force === '1';
     const sessions = await Promise.all(
-      cookiesArray.map(async (cookieStr, index) => ({ index, active: await checkVnpostCookieActive(cookieStr) }))
+      cookiesArray.map(async (cookieStr, index) => ({ index, active: await checkVnpostCookieActive(cookieStr, { force }) }))
     );
     res.json({ sessions });
   } catch (err) {
@@ -724,7 +766,7 @@ async function keepSessionsAlive() {
       const cookiesArray = parseCookiesArray(user.vnpost_cookie);
       for (let i = 0; i < cookiesArray.length; i++) {
         if (!cookiesArray[i]) continue;
-        const ok = await checkVnpostCookieActive(cookiesArray[i]);
+        const ok = await checkVnpostCookieActive(cookiesArray[i], { force: true });
         console.log(`[Keep-Alive] Phiên ${i + 1}/${cookiesArray.length} (${user.username}): ${ok ? 'OK' : 'Hết hạn'}`);
       }
     }

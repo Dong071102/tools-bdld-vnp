@@ -358,14 +358,15 @@ function parseTraceDetailHtml(html, itemCode) {
   return { itemCode, message, info, tables };
 }
 
-export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
-  const cleanCode = String(itemCode || '').trim().toUpperCase();
-  if (!cleanCode) throw new Error('Mã bưu gửi không hợp lệ.');
+const TRACE_FORM_CACHE_TTL_MS = 3 * 60 * 1000;
+const traceFormCache = new Map();
 
-  const cookieMap = typeof cookieStringOrMap === 'string'
-    ? updateCookies(cookieStringOrMap, {})
-    : { ...cookieStringOrMap };
+async function fetchTraceFormMeta(cookieMap) {
   const cookiesStr = cookieMapToString(cookieMap);
+  const cached = traceFormCache.get(cookiesStr);
+  if (cached && (Date.now() - cached.ts) < TRACE_FORM_CACHE_TTL_MS) {
+    return cached;
+  }
 
   const getResponse = await fetch(TRACE_DETAIL_URL, {
     method: 'GET',
@@ -383,12 +384,7 @@ export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
   }
 
   const fields = parseAspNetFields(getHtml);
-  const form = new URLSearchParams();
-  for (const [name, value] of Object.entries(fields)) {
-    if (value !== undefined && value !== null) form.set(name, value);
-  }
 
-  // Tự động nhận diện ô nhập mã bưu gửi trong MainContent
   let inputKey = Object.keys(fields).find(k =>
     /MainContent.*(?:txtItemCode|txtCode|txtInput|txtTrace|txtMaBG)/i.test(k)
   );
@@ -404,9 +400,7 @@ export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
     }
   }
   if (!inputKey) inputKey = 'ctl00$MainContent$ctl00$txtItemCode';
-  form.set(inputKey, cleanCode);
 
-  // Tự động nhận diện nút submit tra cứu trong MainContent
   let submitName = null;
   let submitValue = 'Tìm kiếm';
   const submitRe = /<input\s+([^>]*type=["']submit["'][^>]*)>/gi;
@@ -421,31 +415,68 @@ export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
       if (/trace|search|tim|find|view/i.test(nm) || /tìm|tra cứu|định vị/i.test(vl)) break;
     }
   }
-  if (submitName) {
-    form.set(submitName, submitValue);
-  }
 
-  const postResponse = await fetch(TRACE_DETAIL_URL, {
-    method: 'POST',
-    headers: {
-      Cookie: cookieMapToString(cookieMap),
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'User-Agent': UA,
-      Origin: BASE_URL,
-      Referer: TRACE_DETAIL_URL,
-      Accept: HTML_ACCEPT
-    },
-    body: form.toString(),
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!postResponse.ok) {
-    throw new Error(`VNPost trả HTTP ${postResponse.status} khi định vị chi tiết bưu gửi.`);
-  }
+  const meta = { fields, inputKey, submitName, submitValue, ts: Date.now() };
+  traceFormCache.set(cookieMapToString(cookieMap), meta);
+  return meta;
+}
 
-  const postHtml = await postResponse.text();
-  if (postHtml.includes('btnLogin') || postHtml.includes('txtUsername') || postHtml.includes('txtUser')) {
-    throw new Error('Phiên đăng nhập VNPost hết hạn. Vui lòng kết nối lại luồng.');
-  }
+export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
+  const cleanCode = String(itemCode || '').trim().toUpperCase();
+  if (!cleanCode) throw new Error('Mã bưu gửi không hợp lệ.');
 
-  return parseTraceDetailHtml(postHtml, cleanCode);
+  const cookieMap = typeof cookieStringOrMap === 'string'
+    ? updateCookies(cookieStringOrMap, {})
+    : { ...cookieStringOrMap };
+  const cacheKey = cookieMapToString(cookieMap);
+
+  const executePost = async (meta) => {
+    const form = new URLSearchParams();
+    for (const [name, value] of Object.entries(meta.fields)) {
+      if (value !== undefined && value !== null) form.set(name, value);
+    }
+    form.set(meta.inputKey, cleanCode);
+    if (meta.submitName) form.set(meta.submitName, meta.submitValue);
+
+    const postResponse = await fetch(TRACE_DETAIL_URL, {
+      method: 'POST',
+      headers: {
+        Cookie: cookieMapToString(cookieMap),
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': UA,
+        Origin: BASE_URL,
+        Referer: TRACE_DETAIL_URL,
+        Accept: HTML_ACCEPT
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(30000)
+    });
+    if (!postResponse.ok) {
+      throw new Error(`VNPost trả HTTP ${postResponse.status} khi định vị chi tiết bưu gửi.`);
+    }
+    const postHtml = await postResponse.text();
+    if (postHtml.includes('btnLogin') || postHtml.includes('txtUsername') || postHtml.includes('txtUser')) {
+      traceFormCache.delete(cacheKey);
+      throw new Error('Phiên đăng nhập VNPost hết hạn. Vui lòng kết nối lại luồng.');
+    }
+    // Cập nhật lại ViewState mới từ trang kết quả cho lần tra cứu kế tiếp
+    const freshFields = parseAspNetFields(postHtml);
+    if (freshFields.__VIEWSTATE) {
+      traceFormCache.set(cacheKey, { ...meta, fields: freshFields, ts: Date.now() });
+    }
+    return parseTraceDetailHtml(postHtml, cleanCode);
+  };
+
+  const usedCache = traceFormCache.has(cacheKey);
+  try {
+    const meta = await fetchTraceFormMeta(cookieMap);
+    return await executePost(meta);
+  } catch (err) {
+    if (usedCache && !err.message.includes('hết hạn')) {
+      traceFormCache.delete(cacheKey);
+      const freshMeta = await fetchTraceFormMeta(cookieMap);
+      return await executePost(freshMeta);
+    }
+    throw err;
+  }
 }
