@@ -3125,6 +3125,72 @@ textarea.input-field {
     padding: 2px 6px !important;
 }
 
+/* Inline trace button next to item code */
+.item-code-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-trace-inline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid rgba(15, 118, 110, 0.28);
+    border-radius: 5px;
+    background: rgba(15, 118, 110, 0.08);
+    color: #0f766e;
+    cursor: pointer;
+    font-size: 11px;
+    transition: background 0.15s ease, color 0.15s ease;
+    flex-shrink: 0;
+}
+
+.btn-trace-inline:hover {
+    background: #0f766e;
+    color: #ffffff;
+}
+
+.trace-info-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px 14px;
+    padding: 12px 14px;
+    background: var(--bg-secondary, #f8fafc);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    margin-bottom: 14px;
+}
+
+.trace-info-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12.5px;
+}
+
+.trace-info-label {
+    font-size: 11px;
+    color: var(--text-muted, #64748b);
+    font-weight: 600;
+}
+
+.trace-info-value {
+    color: var(--text-primary, #0f172a);
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.trace-section-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-primary, #0f172a);
+    margin: 12px 0 6px 0;
+}
+
 @media (max-width: 1023px) {
     #view-dashboard {
         padding: 16px;

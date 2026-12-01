@@ -1,6 +1,7 @@
 const BASE_URL = 'https://bccp.vnpost.vn';
 const LOGIN_URL = `${BASE_URL}/Login.aspx`;
 const TRACE_URL = `${BASE_URL}/BCCP.aspx?act=TraceListv2`;
+const TRACE_DETAIL_URL = `${BASE_URL}/BCCP.aspx?act=Trace`;
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
 const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
@@ -243,4 +244,208 @@ export async function exportBatchFromVnpost(codes, cookieStringOrMap) {
   }
 
   return bytes;
+}
+
+function decodeHtmlEntities(str) {
+  if (!str) return '';
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripTags(html) {
+  return decodeHtmlEntities((html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ' '));
+}
+
+function parseTraceDetailHtml(html, itemCode) {
+  // Lấy phần nội dung chính (bỏ header/menu/footer và script/style)
+  let body = html
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '');
+
+  const mainIdx = body.search(/id=["'](?:ctl00_MainContent|MainContent)[^"']*["']/i);
+  if (mainIdx !== -1) {
+    const startTag = body.lastIndexOf('<', mainIdx);
+    if (startTag !== -1) body = body.slice(startTag);
+  }
+
+  const alertRe = /<(span|div)\s+[^>]*id=["'][^"']*(?:lblError|lblAlert|lblMessage|lblNotice)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div)>/i;
+  const alertMatch = alertRe.exec(body);
+  const message = alertMatch ? stripTags(alertMatch[2]) : '';
+
+  const info = [];
+  const tables = [];
+
+  // Trích xuất từng bảng dữ liệu (bỏ qua bảng lồng nhau bằng cách lấy các table lá không chứa <table con)
+  const leafTableRe = /<table\b[^>]*>(?:(?!<table\b)[\s\S])*?<\/table>/gi;
+  let tblMatch;
+  let tableIdx = 0;
+
+  while ((tblMatch = leafTableRe.exec(body)) !== null) {
+    const tblHtml = tblMatch[0];
+    // Bỏ qua bảng chứa ô nhập liệu form tra cứu
+    if (/<input\b[^>]*type=["'](?:text|submit|button|password)["']|<textarea\b|<select\b/i.test(tblHtml)) {
+      continue;
+    }
+
+    const rows = [];
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trMatch;
+    while ((trMatch = trRe.exec(tblHtml)) !== null) {
+      const trHtml = trMatch[1];
+      const cells = [];
+      const cellRe = /<(t[hd])\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      let cellMatch;
+      let isHeaderRow = false;
+      while ((cellMatch = cellRe.exec(trHtml)) !== null) {
+        if (cellMatch[1].toLowerCase() === 'th') isHeaderRow = true;
+        cells.push(stripTags(cellMatch[2]));
+      }
+      if (cells.some(c => c !== '')) {
+        rows.push({ isHeader: isHeaderRow, cells });
+      }
+    }
+
+    if (rows.length === 0) continue;
+
+    // Tìm tiêu đề ngay trước bảng (nếu có)
+    const beforeSnippet = body.slice(Math.max(0, tblMatch.index - 250), tblMatch.index);
+    const titleMatch = /<(?:h[1-6]|div|span|p|legend|b|strong)\b[^>]*>([^<]{3,120})<\/(?:h[1-6]|div|span|p|legend|b|strong)>\s*$/i.exec(beforeSnippet.trim());
+    const detectedTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]) : '';
+
+    // Phân loại: bảng key-value thông tin bưu gửi vs bảng danh sách hành trình/trạng thái
+    const hasHeader = rows[0].isHeader;
+    const colCounts = rows.map(r => r.cells.length);
+    const maxCols = Math.max(...colCounts);
+
+    if (!hasHeader && rows.length >= 2 && (maxCols === 2 || maxCols === 4) && rows.every(r => r.cells.length % 2 === 0)) {
+      // Kiểm tra nếu các cột lẻ giống nhãn (có dấu ':' hoặc ngắn)
+      const looksLikeKv = rows.some(r => r.cells[0] && (r.cells[0].endsWith(':') || r.cells[0].length <= 35));
+      if (looksLikeKv) {
+        for (const r of rows) {
+          for (let i = 0; i < r.cells.length; i += 2) {
+            const label = (r.cells[i] || '').replace(/:$/, '').trim();
+            const value = (r.cells[i + 1] || '').trim();
+            if (label && value) info.push({ label, value });
+          }
+        }
+        continue;
+      }
+    }
+
+    if (rows.length >= 1) {
+      tableIdx++;
+      const headers = rows[0].cells;
+      const dataRows = rows.slice(1).map(r => r.cells);
+      if (dataRows.length > 0 || hasHeader) {
+        tables.push({
+          title: detectedTitle || `Chi tiết định vị #${tableIdx}`,
+          headers,
+          rows: dataRows
+        });
+      }
+    }
+  }
+
+  return { itemCode, message, info, tables };
+}
+
+export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
+  const cleanCode = String(itemCode || '').trim().toUpperCase();
+  if (!cleanCode) throw new Error('Mã bưu gửi không hợp lệ.');
+
+  const cookieMap = typeof cookieStringOrMap === 'string'
+    ? updateCookies(cookieStringOrMap, {})
+    : { ...cookieStringOrMap };
+  const cookiesStr = cookieMapToString(cookieMap);
+
+  const getResponse = await fetch(TRACE_DETAIL_URL, {
+    method: 'GET',
+    headers: { Cookie: cookiesStr, 'User-Agent': UA, Accept: HTML_ACCEPT },
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!getResponse.ok) {
+    throw new Error(`BCCP VNPost trả về mã HTTP ${getResponse.status}. Kiểm tra lại Cookie.`);
+  }
+  updateCookies(getResponse.headers.getSetCookie(), cookieMap);
+
+  const getHtml = await getResponse.text();
+  if (getHtml.includes('btnLogin') || getHtml.includes('txtUsername') || getHtml.includes('txtUser')) {
+    throw new Error('Phiên đăng nhập VNPost hết hạn hoặc không hợp lệ. Vui lòng kết nối lại luồng.');
+  }
+
+  const fields = parseAspNetFields(getHtml);
+  const form = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== null) form.set(name, value);
+  }
+
+  // Tự động nhận diện ô nhập mã bưu gửi trong MainContent
+  let inputKey = Object.keys(fields).find(k =>
+    /MainContent.*(?:txtItemCode|txtCode|txtInput|txtTrace|txtMaBG)/i.test(k)
+  );
+  if (!inputKey) {
+    const textInputRe = /<input\s+([^>]*type=["']text["'][^>]*)>/gi;
+    let m;
+    while ((m = textInputRe.exec(getHtml)) !== null) {
+      const nm = /name=["']([^"']+)["']/i.exec(m[1])?.[1];
+      if (nm && /MainContent/i.test(nm)) {
+        inputKey = nm;
+        break;
+      }
+    }
+  }
+  if (!inputKey) inputKey = 'ctl00$MainContent$ctl00$txtItemCode';
+  form.set(inputKey, cleanCode);
+
+  // Tự động nhận diện nút submit tra cứu trong MainContent
+  let submitName = null;
+  let submitValue = 'Tìm kiếm';
+  const submitRe = /<input\s+([^>]*type=["']submit["'][^>]*)>/gi;
+  let sm;
+  while ((sm = submitRe.exec(getHtml)) !== null) {
+    const attrs = sm[1];
+    const nm = /name=["']([^"']+)["']/i.exec(attrs)?.[1];
+    const vl = /value=["']([^"']*)["']/i.exec(attrs)?.[1] || 'Tìm kiếm';
+    if (nm && /MainContent/i.test(nm)) {
+      submitName = nm;
+      submitValue = vl;
+      if (/trace|search|tim|find|view/i.test(nm) || /tìm|tra cứu|định vị/i.test(vl)) break;
+    }
+  }
+  if (submitName) {
+    form.set(submitName, submitValue);
+  }
+
+  const postResponse = await fetch(TRACE_DETAIL_URL, {
+    method: 'POST',
+    headers: {
+      Cookie: cookieMapToString(cookieMap),
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': UA,
+      Origin: BASE_URL,
+      Referer: TRACE_DETAIL_URL,
+      Accept: HTML_ACCEPT
+    },
+    body: form.toString(),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!postResponse.ok) {
+    throw new Error(`VNPost trả HTTP ${postResponse.status} khi định vị chi tiết bưu gửi.`);
+  }
+
+  const postHtml = await postResponse.text();
+  if (postHtml.includes('btnLogin') || postHtml.includes('txtUsername') || postHtml.includes('txtUser')) {
+    throw new Error('Phiên đăng nhập VNPost hết hạn. Vui lòng kết nối lại luồng.');
+  }
+
+  return parseTraceDetailHtml(postHtml, cleanCode);
 }

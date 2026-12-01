@@ -832,7 +832,12 @@ function renderDetailed(data) {
 
                 let cellContent = cellValue;
 
-                if (col.id === 'loai_ton') {
+                if (col.id === 'item_code') {
+                    const codeVal = String(cellValue || '').trim();
+                    cellContent = codeVal && codeVal !== '-'
+                        ? `<span class="item-code-cell"><span>${codeVal}</span><button type="button" class="btn-trace-inline" data-trace-code="${codeVal}" title="Định vị chi tiết bưu gửi ${codeVal}"><i class="fa-solid fa-location-crosshairs"></i></button></span>`
+                        : cellValue;
+                } else if (col.id === 'loai_ton') {
                     cellContent = `<span class="category-badge ${ageClass}">${cellValue}</span>`;
                 } else if (col.id === 'status_name') {
                     cellContent = `<span class="status-badge">${cellValue}</span>`;
@@ -5327,10 +5332,14 @@ function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeS
             const statusBadgeClass = tabNum === 2
                 ? "background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);"
                 : "background: rgba(245, 158, 11, 0.15); color: #d97706;";
+            const codeVal = String(r["Mã bưu gửi"] || "").trim();
+            const codeHtml = codeVal
+                ? `<span class="item-code-cell"><strong>${codeVal}</strong><button type="button" class="btn-trace-inline" data-trace-code="${codeVal}" title="Định vị chi tiết bưu gửi ${codeVal}"><i class="fa-solid fa-location-crosshairs"></i></button></span>`
+                : "";
             return `
                 <tr>
                     <td class="text-center">${startIdx + idx + 1}</td>
-                    <td><strong>${r["Mã bưu gửi"] || ""}</strong></td>
+                    <td>${codeHtml}</td>
                     <td>${r["Mã BC phát"] || r["Mã bưu cục"] || ""}</td>
                     <td>${r["Tên BC phát"] || r["Bưu cục Phát"] || ""}</td>
                     <td>${r["Ngày đến BC phát"] || r["DK1"] || ""}</td>
@@ -5346,6 +5355,109 @@ function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeS
         }).join("");
     }
 }
+
+// ==========================================
+// --- TRACE ITEM DETAIL MODAL (BCCP?act=Trace) ---
+// ==========================================
+
+function closeTraceItemModal() {
+    const modal = document.getElementById("trace-item-modal");
+    if (modal) modal.style.display = "none";
+}
+
+function escapeTraceHtml(str) {
+    return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+async function openTraceItemModal(itemCode) {
+    const cleanCode = String(itemCode || "").trim().toUpperCase();
+    if (!cleanCode) return;
+
+    const modal = document.getElementById("trace-item-modal");
+    const titleEl = document.getElementById("trace-item-modal-title");
+    const bodyEl = document.getElementById("trace-item-modal-body");
+    if (!modal || !bodyEl) return;
+
+    if (titleEl) {
+        titleEl.innerHTML = `<i class="fa-solid fa-location-crosshairs" style="color: var(--accent-emerald);"></i> Định vị chi tiết: <span class="font-mono">${escapeTraceHtml(cleanCode)}</span>`;
+    }
+    bodyEl.innerHTML = `<div style="padding: 28px; text-align: center; color: var(--text-muted);"><i class="fa-solid fa-spinner fa-spin" style="font-size: 20px; color: var(--accent-emerald);"></i><p style="margin-top: 10px;">Đang tra cứu định vị chi tiết từ BCCP VNPost cho mã <strong>${escapeTraceHtml(cleanCode)}</strong>...</p></div>`;
+    modal.style.display = "flex";
+
+    try {
+        const res = await fetch(`${API_BASE_DINHVI}/api/vnpost/trace-item`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...getHeaders() },
+            body: JSON.stringify({ itemCode: cleanCode })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        const sections = [];
+        if (data.message) {
+            sections.push(`<div class="alert" style="display:block; margin-bottom: 12px; background: rgba(245, 158, 11, 0.12); color: #b45309; padding: 10px 12px; border-radius: 8px; font-size: 13px;"><i class="fa-solid fa-circle-info"></i> ${escapeTraceHtml(data.message)}</div>`);
+        }
+
+        if (Array.isArray(data.info) && data.info.length > 0) {
+            const infoCards = data.info.map(item => `
+                <div class="trace-info-item">
+                    <span class="trace-info-label">${escapeTraceHtml(item.label)}</span>
+                    <span class="trace-info-value">${escapeTraceHtml(item.value)}</span>
+                </div>
+            `).join("");
+            sections.push(`<div class="trace-section-title">Thông tin bưu gửi</div><div class="trace-info-grid">${infoCards}</div>`);
+        }
+
+        if (Array.isArray(data.tables) && data.tables.length > 0) {
+            data.tables.forEach(tbl => {
+                const headHtml = (tbl.headers || []).map(h => `<th style="font-size: 11px; padding: 7px 8px; white-space: nowrap;">${escapeTraceHtml(h)}</th>`).join("");
+                const rowsHtml = (tbl.rows || []).length > 0
+                    ? tbl.rows.map(r => `<tr>${r.map(c => `<td style="font-size: 12px; padding: 7px 8px;">${escapeTraceHtml(c)}</td>`).join("")}</tr>`).join("")
+                    : `<tr><td colspan="${Math.max(1, (tbl.headers || []).length)}" class="text-center text-muted" style="padding: 14px;">Không có dữ liệu</td></tr>`;
+                sections.push(`
+                    <div class="trace-section-title">${escapeTraceHtml(tbl.title || "Hành trình bưu gửi")}</div>
+                    <div class="table-container" style="margin-bottom: 12px; max-height: 320px; overflow: auto; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 8px;">
+                        <table class="table">
+                            <thead><tr>${headHtml}</tr></thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                    </div>
+                `);
+            });
+        }
+
+        if (sections.length === 0) {
+            bodyEl.innerHTML = `<div class="text-center text-muted" style="padding: 24px;">Không tìm thấy thông tin định vị cho mã <strong>${escapeTraceHtml(cleanCode)}</strong> trên BCCP VNPost.</div>`;
+        } else {
+            bodyEl.innerHTML = sections.join("");
+        }
+    } catch (err) {
+        bodyEl.innerHTML = `
+            <div style="padding: 16px; border-radius: 8px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.3); color: #dc2626; font-size: 13px;">
+                <i class="fa-solid fa-circle-exclamation"></i> <strong>Lỗi định vị:</strong> ${escapeTraceHtml(err.message)}
+            </div>
+        `;
+    }
+}
+
+document.addEventListener("click", (e) => {
+    const traceBtn = e.target.closest(".btn-trace-inline[data-trace-code]");
+    if (traceBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        openTraceItemModal(traceBtn.dataset.traceCode);
+        return;
+    }
+    if (e.target.id === "btn-close-trace-modal" || e.target.id === "btn-cancel-trace-modal" || e.target.id === "trace-item-modal") {
+        closeTraceItemModal();
+    }
+});
 
 // ==========================================
 // --- MODULE: LỌC TỒN TỰ ĐỘNG (AUTOLOCTON) ---

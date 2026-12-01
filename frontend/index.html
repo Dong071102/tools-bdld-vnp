@@ -1399,6 +1399,22 @@
         </main>
     </div>
 
+    <!-- Modal: Trace Item Detail (BCCP.aspx?act=Trace) -->
+    <div id="trace-item-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="trace-item-modal-title">
+        <div class="modal-card modal-card--lg" style="max-width: 960px; width: 94%;">
+            <div class="modal-header">
+                <h2 id="trace-item-modal-title"><i class="fa-solid fa-location-crosshairs" style="color: var(--accent-emerald);"></i> Định vị chi tiết bưu gửi</h2>
+                <button type="button" class="modal-close-btn" id="btn-close-trace-modal" aria-label="Đóng hộp thoại">&times;</button>
+            </div>
+            <div class="modal-body" id="trace-item-modal-body" style="max-height: 75vh; overflow-y: auto;">
+                <p class="text-muted">Đang tải thông tin định vị...</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="btn-cancel-trace-modal">Đóng</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal: Column Config -->
     <div id="column-config-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-label="Cấu hình cột hiển thị">
         <div class="modal-card modal-card--sm">

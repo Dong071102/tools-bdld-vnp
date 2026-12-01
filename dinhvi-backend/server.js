@@ -10,6 +10,7 @@ import {
   getLoginState,
   loginToVnpost,
   exportBatchFromVnpost,
+  traceItemFromVnpost,
   updateCookies,
   cookieMapToString
 } from './vnpost-client.js';
@@ -418,6 +419,54 @@ app.post('/api/vnpost/refresh-session', authenticateToken, (req, res) =>
 app.post('/api/vnpost/auto-session', authenticateToken, (req, res) =>
   upsertVnpostSession(req, res, { requireValidIndex: true, auto: true })
 );
+
+// Định vị chi tiết 1 bưu gửi qua BCCP.aspx?act=Trace
+app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
+  const itemCode = String(req.body?.itemCode || '').trim().toUpperCase();
+  if (!itemCode) {
+    return res.status(400).json({ error: 'Vui lòng cung cấp mã bưu gửi cần định vị.' });
+  }
+
+  try {
+    // Ưu tiên cookie còn sống của chính user đang đăng nhập; nếu không có thì mượn cookie còn sống của admin
+    const selfUser = await get(`SELECT vnpost_cookie FROM users WHERE username = ?`, [req.user.username]);
+    const candidates = [...parseCookiesArray(selfUser?.vnpost_cookie).filter(Boolean)];
+
+    let activeCookie = null;
+    for (const ck of candidates) {
+      if (await checkVnpostCookieActive(ck)) {
+        activeCookie = ck;
+        break;
+      }
+    }
+
+    if (!activeCookie) {
+      const adminUsers = await all(`SELECT vnpost_cookie FROM users WHERE role = 'admin' AND vnpost_cookie IS NOT NULL`);
+      for (const adm of adminUsers) {
+        for (const ck of parseCookiesArray(adm.vnpost_cookie).filter(Boolean)) {
+          if (await checkVnpostCookieActive(ck)) {
+            activeCookie = ck;
+            break;
+          }
+        }
+        if (activeCookie) break;
+      }
+    }
+
+    if (!activeCookie) {
+      return res.status(401).json({
+        error: 'Chưa có luồng VNPost nào đang hoạt động. Vui lòng vào mục Xuất định vị để kết nối luồng (hoặc bấm Tự động tạo luồng).'
+      });
+    }
+
+    const result = await traceItemFromVnpost(itemCode, activeCookie);
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('[Trace Item Error]:', err.message);
+    const status = err.message.includes('hết hạn') ? 401 : 500;
+    return res.status(status).json({ error: err.message || 'Lỗi định vị chi tiết bưu gửi.' });
+  }
+});
 
 app.post('/api/vnpost/reset-sessions', authenticateToken, async (req, res) => {
   const username = req.user.username || req.user.sub || req.user.id;
