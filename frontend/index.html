@@ -6,14 +6,14 @@
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
     <meta name="description" content="Hệ thống điều hành hàng tồn, thống kê sản lượng và tra cứu định vị bưu gửi VNPost Lâm Đồng.">
-    <meta name="theme-color" content="#0f766e">
+    <meta name="theme-color" content="#0054a6">
     <title>VNPost Lâm Đồng — Điều hành hàng tồn & Định vị bưu gửi</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230f766e'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='700' font-size='26' fill='white'%3ELĐ%3C/text%3E%3C/svg%3E">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230054a6'/%3E%3Crect x='0' y='52' width='64' height='12' rx='0' fill='%23fcb71e'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='25' fill='%23fcb71e'%3ELĐ%3C/text%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=4.0.4">
+    <link rel="stylesheet" href="/static/style.css?v=5.0.1">
 </head>
 <body>
     <a class="skip-link" href="#main-content">Chuyển tới nội dung chính</a>
@@ -62,6 +62,9 @@
             <div class="logo-area">
                 <span class="brand-mark" aria-hidden="true">LĐ</span>
                 <div class="logo-text">VNPost <span>BĐT Lâm Đồng</span></div>
+                <button type="button" class="sidebar-toggle-btn" id="btn-sidebar-toggle" aria-label="Thu gọn thanh điều hướng" aria-expanded="true" title="Thu gọn thanh điều hướng">
+                    <i class="fa-solid fa-angles-left"></i>
+                </button>
             </div>
 
             <div class="sidebar-user-profile" id="sidebar-user-profile" style="display: none;">
@@ -74,17 +77,17 @@
 
             <nav class="nav-menu">
                 <div class="nav-menu-group">
-                    <a href="#" class="nav-item active" id="menu-dashboard" aria-current="page"><i class="fa-solid fa-chart-line"></i><span>Dashboard</span></a>
-                    <a href="#" class="nav-item" id="menu-thongke"><i class="fa-solid fa-chart-column"></i><span>Thống kê</span></a>
-                    <a href="#" class="nav-item" id="menu-export"><i class="fa-solid fa-file-excel"></i><span>Xuất định vị</span></a>
-                    <a href="#" class="nav-item" id="menu-locton"><i class="fa-solid fa-filter"></i><span>Lọc tồn bưu gửi</span></a>
-                    <a href="#" class="nav-item" id="menu-autolocton"><i class="fa-solid fa-robot"></i><span>Lọc tồn tự động</span></a>
+                    <a href="#" class="nav-item active" id="menu-dashboard" aria-current="page" title="Dashboard"><i class="fa-solid fa-chart-line"></i><span>Dashboard</span></a>
+                    <a href="#" class="nav-item" id="menu-thongke" title="Thống kê"><i class="fa-solid fa-chart-column"></i><span>Thống kê</span></a>
+                    <a href="#" class="nav-item" id="menu-export" title="Xuất định vị"><i class="fa-solid fa-file-excel"></i><span>Xuất định vị</span></a>
+                    <a href="#" class="nav-item" id="menu-locton" title="Lọc tồn bưu gửi"><i class="fa-solid fa-filter"></i><span>Lọc tồn bưu gửi</span></a>
+                    <a href="#" class="nav-item" id="menu-autolocton" title="Lọc tồn tự động"><i class="fa-solid fa-robot"></i><span>Lọc tồn tự động</span></a>
                 </div>
 
                 <div class="nav-menu-group nav-menu-bottom">
-                    <a href="#" class="nav-item" id="menu-users" style="display: none;"><i class="fa-solid fa-gear"></i><span>Cài đặt</span></a>
-                    <a href="#" class="nav-item nav-item-sync" id="btn-trigger-crawl"><i class="fa-solid fa-rotate"></i><span>Đồng bộ dữ liệu</span></a>
-                    <a href="#" class="nav-item nav-item-logout" id="menu-logout"><i class="fa-solid fa-right-from-bracket"></i><span>Đăng xuất</span></a>
+                    <a href="#" class="nav-item" id="menu-users" style="display: none;" title="Cài đặt"><i class="fa-solid fa-gear"></i><span>Cài đặt</span></a>
+                    <a href="#" class="nav-item nav-item-sync" id="btn-trigger-crawl" title="Đồng bộ dữ liệu"><i class="fa-solid fa-rotate"></i><span>Đồng bộ dữ liệu</span></a>
+                    <a href="#" class="nav-item nav-item-logout" id="menu-logout" title="Đăng xuất"><i class="fa-solid fa-right-from-bracket"></i><span>Đăng xuất</span></a>
                 </div>
             </nav>
 

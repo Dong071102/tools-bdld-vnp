@@ -1,36 +1,47 @@
 /*
  * VNPost Lâm Đồng — Operations Console
- * Design system aligned to tasteskill 2.5 (neutral ground, one near-black ink,
- * single emerald accent, zero violet/lavender, 4/8 spacing scale, 1px hairlines,
- * single radius & button system, crisp hover/press physics, full keyboard/a11y).
+ * Design system aligned to tasteskill 2.5 + Vietnam Post (vnpost.vn) identity:
+ * neutral ground, deep postal navy ink (never #000), VNPost Royal Blue (#0054a6)
+ * & VNPost Signature Gold/Yellow (#fcb71e), zero violet/lavender, 4/8 spacing
+ * scale, 1px hairlines, single radius & button system, crisp hover/press physics.
  */
 
 :root {
-    /* Palette: 90-95% neutral, one near-black ink (never #000), one accent */
-    --bg: #f6f6f4;
+    /* Neutral postal paper ground & deep navy-charcoal ink */
+    --bg: #f5f7fa;
     --surface: #ffffff;
-    --surface-alt: #eeeeea;
-    --ink: #161614;
-    --ink-secondary: #3f3f3a;
-    --muted: #61615b;
+    --surface-alt: #eef2f7;
+    --ink: #0f1c2e;
+    --ink-secondary: #334155;
+    --muted: #5a6a7e;
 
-    --action: #0f766e;
-    --action-hover: #0b5d57;
+    /* VNPost Brand Palette (vnpost.vn): Royal Blue + Signature Gold/Yellow */
+    --vnpost-blue: #0054a6;
+    --vnpost-blue-dark: #003f7d;
+    --vnpost-blue-deep: #002e5c;
+    --vnpost-yellow: #fcb71e;
+    --vnpost-yellow-hover: #e5a10c;
+    --vnpost-yellow-deep: #9a5b00;
+    --vnpost-yellow-soft: rgba(252, 183, 30, 0.18);
+    --vnpost-yellow-ink: #0f1c2e;
+
+    --action: var(--vnpost-blue);
+    --action-hover: var(--vnpost-blue-dark);
     --action-ink: #ffffff;
-    --action-soft: rgba(15, 118, 110, 0.09);
+    --action-soft: rgba(0, 84, 166, 0.09);
 
-    --line: rgba(22, 22, 20, 0.11);
-    --line-strong: rgba(22, 22, 20, 0.22);
+    --line: rgba(15, 28, 46, 0.11);
+    --line-strong: rgba(15, 28, 46, 0.22);
 
     /* Semantic data tones (strictly for data states & alerts) */
     --sem-success: #15803d;
     --sem-success-soft: rgba(21, 128, 61, 0.10);
     --sem-warn: #b45309;
-    --sem-warn-soft: rgba(180, 83, 9, 0.11);
+    --sem-warn-soft: rgba(252, 183, 30, 0.20);
     --sem-danger: #b91c1c;
     --sem-danger-soft: rgba(185, 28, 28, 0.10);
-    --sem-info: #1d4ed8;
-    --sem-info-soft: rgba(29, 78, 216, 0.10);
+    --sem-info: #0054a6;
+    --sem-info-soft: rgba(0, 84, 166, 0.10);
 
     /* Legacy token aliases so dynamic app.js markup stays in one system */
     --bg-primary: var(--bg);
@@ -71,6 +82,7 @@
     --btn-h: 40px;
     --btn-h-sm: 34px;
     --sidebar-w: 248px;
+    --sidebar-w-collapsed: 72px;
     --ease: cubic-bezier(.2, .8, .2, 1);
     --m-in: 150ms;
     --m-out: 120ms;
@@ -141,7 +153,8 @@ a {
 }
 
 ::selection {
-    background: rgba(15, 118, 110, 0.22);
+    background: rgba(252, 183, 30, 0.34);
+    color: var(--ink);
 }
 
 /* Skip link */
@@ -231,7 +244,7 @@ a {
     width: 52px;
 }
 
-/* Brand Mark */
+/* Brand Mark — VNPost Signature Yellow with Deep Postal Blue Ink */
 .brand-mark {
     display: inline-flex;
     align-items: center;
@@ -239,10 +252,10 @@ a {
     width: 36px;
     height: 36px;
     border-radius: var(--r-btn);
-    background: var(--action);
-    color: var(--action-ink);
+    background: var(--vnpost-yellow);
+    color: var(--vnpost-blue-dark);
     font-family: var(--font-display);
-    font-weight: 700;
+    font-weight: 800;
     font-size: 14px;
     letter-spacing: -0.02em;
     flex-shrink: 0;
@@ -358,7 +371,7 @@ a {
     }
 
     .btn-accent-outline:not(:disabled):hover {
-        background: rgba(15, 118, 110, 0.16);
+        background: rgba(0, 84, 166, 0.16);
         border-color: var(--action-hover);
     }
 
@@ -428,7 +441,7 @@ textarea.input-field {
 .input-field:focus {
     outline: none;
     border-color: var(--action);
-    box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15);
+    box-shadow: 0 0 0 3px rgba(0, 84, 166, 0.16);
 }
 
 .input-field.filter-active {
@@ -507,6 +520,7 @@ textarea.input-field {
     max-width: 420px;
     background: var(--surface);
     border: 1px solid var(--line);
+    border-top: 4px solid var(--vnpost-yellow);
     border-radius: var(--r-lg);
     padding: var(--s-6);
 }
@@ -559,14 +573,16 @@ textarea.input-field {
 
 .sidebar {
     width: var(--sidebar-w);
-    background: var(--surface);
-    border-right: 1px solid var(--line);
+    background: var(--vnpost-blue-dark);
+    color: #ffffff;
+    border-right: 3px solid var(--vnpost-yellow);
     display: flex;
     flex-direction: column;
     padding: var(--s-5) var(--s-4);
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 100;
+    transition: width 180ms var(--ease), padding 180ms var(--ease);
 }
 
 .logo-area {
@@ -577,20 +593,127 @@ textarea.input-field {
     margin-bottom: var(--s-5);
 }
 
+.sidebar-toggle-btn {
+    margin-left: auto;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--r-sm);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--m-out) var(--ease), color var(--m-out) var(--ease), transform 180ms var(--ease);
+}
+
+.sidebar-toggle-btn:hover {
+    background: rgba(252, 183, 30, 0.22);
+    border-color: var(--vnpost-yellow);
+    color: var(--vnpost-yellow);
+}
+
+.sidebar-toggle-btn i {
+    font-size: 12px;
+    transition: transform 180ms var(--ease);
+}
+
+/* Desktop Icon-only Collapsed Sidebar */
+@media (min-width: 1024px) {
+    .app-container.sidebar-collapsed .sidebar {
+        width: var(--sidebar-w-collapsed);
+        padding: var(--s-4) var(--s-2);
+    }
+
+    .app-container.sidebar-collapsed .main-content {
+        margin-left: var(--sidebar-w-collapsed);
+        width: calc(100% - var(--sidebar-w-collapsed));
+    }
+
+    .app-container.sidebar-collapsed .content-view {
+        max-width: 100%;
+    }
+
+    .app-container.sidebar-collapsed .dashboard-url-error-overlay {
+        left: var(--sidebar-w-collapsed);
+    }
+
+    .app-container.sidebar-collapsed .logo-area {
+        flex-direction: column;
+        justify-content: center;
+        gap: var(--s-2);
+        padding: 0;
+        margin-bottom: var(--s-4);
+    }
+
+    .app-container.sidebar-collapsed .logo-text {
+        display: none;
+    }
+
+    .app-container.sidebar-collapsed .sidebar-toggle-btn {
+        margin-left: 0;
+    }
+
+    .app-container.sidebar-collapsed .sidebar-toggle-btn i {
+        transform: rotate(180deg);
+    }
+
+    .app-container.sidebar-collapsed .sidebar-user-profile {
+        justify-content: center;
+        padding: 8px 0;
+    }
+
+    .app-container.sidebar-collapsed .user-info {
+        display: none;
+    }
+
+    .app-container.sidebar-collapsed .nav-item {
+        justify-content: center;
+        padding: 0;
+        gap: 0;
+    }
+
+    .app-container.sidebar-collapsed .nav-item>span {
+        display: none;
+    }
+
+    .app-container.sidebar-collapsed .nav-item>i {
+        font-size: 16px;
+    }
+
+    .app-container.sidebar-collapsed .sidebar-footer {
+        display: flex;
+        justify-content: center;
+        padding-top: var(--s-3);
+    }
+
+    .app-container.sidebar-collapsed .status-indicator {
+        margin-bottom: 0;
+    }
+
+    .app-container.sidebar-collapsed #status-text,
+    .app-container.sidebar-collapsed .last-update {
+        display: none;
+    }
+}
+
 .logo-text {
     font-family: var(--font-display);
     font-size: 16px;
     font-weight: 700;
     line-height: 1.2;
     letter-spacing: -0.02em;
+    color: #ffffff;
 }
 
 .logo-text span {
     display: block;
     font-size: 12px;
     font-weight: 500;
-    color: var(--muted);
-    margin-top: 1px;
+    color: var(--vnpost-yellow);
+    margin-top: 2px;
 }
 
 .sidebar-user-profile {
@@ -599,8 +722,8 @@ textarea.input-field {
     gap: var(--s-3);
     padding: 10px var(--s-3);
     margin-bottom: var(--s-4);
-    background: var(--bg);
-    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: var(--r-md);
 }
 
@@ -608,12 +731,13 @@ textarea.input-field {
     width: 32px;
     height: 32px;
     border-radius: 999px;
-    background: var(--action-soft);
-    color: var(--action);
+    background: var(--vnpost-yellow);
+    color: var(--vnpost-blue-dark);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 13px;
+    font-weight: 700;
     flex-shrink: 0;
 }
 
@@ -624,6 +748,7 @@ textarea.input-field {
 .user-name {
     font-size: 13.5px;
     font-weight: 600;
+    color: #ffffff;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -631,7 +756,7 @@ textarea.input-field {
 
 .user-role {
     font-size: 12px;
-    color: var(--muted);
+    color: rgba(255, 255, 255, 0.72);
 }
 
 .nav-menu {
@@ -651,7 +776,7 @@ textarea.input-field {
 .nav-menu-bottom {
     margin-top: auto;
     padding-top: var(--s-4);
-    border-top: 1px solid var(--line);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .nav-item {
@@ -663,7 +788,7 @@ textarea.input-field {
     border-radius: var(--r-btn);
     font-size: 14px;
     font-weight: 500;
-    color: var(--ink-secondary);
+    color: rgba(255, 255, 255, 0.84);
     position: relative;
     transition: background-color var(--m-out) var(--ease), color var(--m-out) var(--ease);
 }
@@ -672,47 +797,64 @@ textarea.input-field {
     width: 18px;
     text-align: center;
     font-size: 14px;
+    color: rgba(255, 255, 255, 0.74);
 }
 
 .nav-item:hover {
-    background: var(--surface-alt);
-    color: var(--ink);
+    background: rgba(255, 255, 255, 0.11);
+    color: #ffffff;
+}
+
+.nav-item:hover>i {
+    color: var(--vnpost-yellow);
 }
 
 .nav-item.active {
-    background: var(--action-soft);
-    color: var(--action);
+    background: rgba(252, 183, 30, 0.18);
+    color: #ffffff;
     font-weight: 600;
+}
+
+.nav-item.active>i {
+    color: var(--vnpost-yellow);
 }
 
 .nav-item.active::before {
     content: "";
     position: absolute;
     left: 0;
-    top: 8px;
-    bottom: 8px;
+    top: 7px;
+    bottom: 7px;
     width: 3px;
     border-radius: 0 3px 3px 0;
-    background: var(--action);
+    background: var(--vnpost-yellow);
 }
 
 .nav-item-sync {
-    color: var(--action);
+    color: var(--vnpost-yellow);
     font-weight: 600;
 }
 
+.nav-item-sync>i {
+    color: var(--vnpost-yellow);
+}
+
 .nav-item-sync:hover {
-    background: var(--action-soft);
-    color: var(--action-hover);
+    background: rgba(252, 183, 30, 0.18);
+    color: #ffffff;
 }
 
 .nav-item-logout {
-    color: var(--sem-danger);
+    color: #fecaca;
+}
+
+.nav-item-logout>i {
+    color: #fca5a5;
 }
 
 .nav-item-logout:hover {
-    background: var(--sem-danger-soft);
-    color: var(--sem-danger);
+    background: rgba(239, 68, 68, 0.22);
+    color: #ffffff;
 }
 
 .nav-item.disabled {
@@ -723,7 +865,7 @@ textarea.input-field {
 .sidebar-footer {
     margin-top: var(--s-4);
     padding-top: var(--s-4);
-    border-top: 1px solid var(--line);
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .status-indicator {
@@ -732,6 +874,7 @@ textarea.input-field {
     gap: var(--s-2);
     font-size: 13px;
     font-weight: 500;
+    color: #ffffff;
     margin-bottom: 4px;
 }
 
@@ -739,27 +882,27 @@ textarea.input-field {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--muted);
+    background: rgba(255, 255, 255, 0.45);
     flex-shrink: 0;
 }
 
 .status-indicator .dot.active {
-    background: var(--sem-success);
+    background: #4ade80;
 }
 
 .status-indicator .dot.crawling {
-    background: var(--sem-warn);
+    background: var(--vnpost-yellow);
     animation: pulse-dot 1.4s infinite ease-in-out;
 }
 
 .status-indicator .dot.dot-error {
-    background: var(--sem-danger);
+    background: #f87171;
 }
 
 .last-update {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: var(--muted);
+    color: rgba(255, 255, 255, 0.70);
 }
 
 @keyframes pulse-dot {
@@ -786,6 +929,7 @@ textarea.input-field {
     min-width: 0;
     min-height: 100vh;
     position: relative;
+    transition: margin-left 180ms var(--ease), width 180ms var(--ease);
 }
 
 .content-view {
@@ -1455,7 +1599,7 @@ textarea.input-field {
 .matrix-table .total-qty-cell {
     font-weight: 700;
     color: var(--action);
-    background: rgba(15, 118, 110, 0.04);
+    background: rgba(0, 84, 166, 0.05);
 }
 
 .matrix-table .pos-name-cell {
@@ -2297,7 +2441,7 @@ textarea.input-field {
 
 .callout--accent {
     background: var(--action-soft);
-    border-color: rgba(15, 118, 110, 0.25);
+    border-color: rgba(0, 84, 166, 0.24);
     color: var(--ink);
 }
 
@@ -2340,7 +2484,7 @@ textarea.input-field {
     font-weight: 500;
     margin-top: var(--s-3);
     background: var(--action-soft);
-    border: 1px solid rgba(15, 118, 110, 0.25);
+    border: 1px solid rgba(0, 84, 166, 0.24);
     color: var(--action);
 }
 
@@ -2779,11 +2923,18 @@ textarea.input-field {
         gap: var(--s-3);
         height: 56px;
         padding: 0 var(--s-4);
-        background: var(--surface);
-        border-bottom: 1px solid var(--line);
+        background: var(--vnpost-blue-dark);
+        color: #ffffff;
+        border-bottom: 3px solid var(--vnpost-yellow);
         position: sticky;
         top: 0;
         z-index: 90;
+    }
+
+    .mobile-topbar .btn-secondary {
+        background: rgba(255, 255, 255, 0.12);
+        border-color: rgba(255, 255, 255, 0.24);
+        color: #ffffff;
     }
 
     .mobile-brand {
@@ -2793,12 +2944,17 @@ textarea.input-field {
         font-family: var(--font-display);
         font-weight: 700;
         font-size: 15px;
+        color: #ffffff;
     }
 
     .sidebar {
         transform: translateX(-100%);
         transition: transform 200ms var(--ease);
         box-shadow: none;
+    }
+
+    .sidebar-toggle-btn {
+        display: none;
     }
 
     .sidebar.open {
@@ -2927,18 +3083,18 @@ textarea.input-field {
 }
 
 #view-dashboard .kpi-icon.color-blue {
-    background: rgba(59, 130, 246, 0.09);
-    color: #3b82f6;
+    background: rgba(0, 84, 166, 0.11);
+    color: var(--vnpost-blue);
 }
 
 #view-dashboard .kpi-icon.color-yellow {
-    background: rgba(245, 158, 11, 0.09);
-    color: #f59e0b;
+    background: rgba(252, 183, 30, 0.22);
+    color: var(--vnpost-yellow-deep);
 }
 
 #view-dashboard .kpi-icon.color-green {
-    background: rgba(15, 118, 110, 0.14);
-    color: #0f766e;
+    background: rgba(0, 63, 125, 0.10);
+    color: var(--vnpost-blue-dark);
 }
 
 #view-dashboard .kpi-info h3 {
@@ -2987,13 +3143,13 @@ textarea.input-field {
 }
 
 #view-dashboard .btn-pill i {
-    color: #0f766e;
+    color: var(--vnpost-blue);
 }
 
 #view-dashboard .btn-pill.btn-accent-outline {
-    background: rgba(15, 118, 110, 0.14);
-    border-color: #0f766e;
-    color: #0f766e;
+    background: var(--action-soft);
+    border-color: var(--vnpost-blue);
+    color: var(--vnpost-blue);
 }
 
 #view-dashboard .threshold-inputs {
@@ -3078,14 +3234,14 @@ textarea.input-field {
 }
 
 #view-dashboard .matrix-table .qty-cell {
-    background-color: rgba(15, 118, 110, 0.12) !important;
-    color: #0f766e !important;
+    background-color: rgba(0, 84, 166, 0.09) !important;
+    color: var(--vnpost-blue) !important;
     font-weight: 600 !important;
 }
 
 #view-dashboard .matrix-table .total-qty-cell {
-    background-color: rgba(15, 118, 110, 0.22) !important;
-    color: #0f766e !important;
+    background-color: rgba(252, 183, 30, 0.22) !important;
+    color: var(--vnpost-blue-dark) !important;
     font-weight: 800 !important;
 }
 
@@ -3099,18 +3255,18 @@ textarea.input-field {
     font-weight: 700;
     font-family: var(--font-mono);
     color: #020617;
-    border-top: 2px solid #020617;
-    border-bottom: 2px solid #020617;
+    border-top: 2px solid var(--vnpost-blue-dark);
+    border-bottom: 2px solid var(--vnpost-blue-dark);
 }
 
 #view-dashboard .matrix-table tbody tr.total-row td.qty-cell {
-    background: #cfe3e1 !important;
-    color: #0f766e !important;
+    background: #dbeafe !important;
+    color: var(--vnpost-blue-dark) !important;
 }
 
 #view-dashboard .matrix-table tbody tr.total-row td.total-qty-cell {
-    background: #bdd9d6 !important;
-    color: #0f766e !important;
+    background: #fde68a !important;
+    color: var(--vnpost-blue-deep) !important;
 }
 
 /* Classic black-bordered pink highlight rows & red cells */
@@ -3217,36 +3373,36 @@ textarea.input-field {
 }
 
 #view-dashboard .detailed-card .btn-success {
-    background: rgba(15, 118, 110, 0.14);
-    color: #0f766e;
-    border-color: rgba(15, 118, 110, 0.25);
+    background: var(--action-soft);
+    color: var(--vnpost-blue);
+    border-color: rgba(0, 84, 166, 0.25);
 }
 
 #view-dashboard .detailed-card .btn-success:hover {
-    background: #0f766e;
+    background: var(--vnpost-blue);
     color: #ffffff;
 }
 
 #view-dashboard .btn-locate-blue {
-    background: #3b82f6;
-    border-color: #3b82f6;
+    background: var(--vnpost-blue);
+    border-color: var(--vnpost-blue);
     color: #ffffff;
 }
 
 #view-dashboard .btn-locate-blue:hover {
-    background: #2563eb;
-    border-color: #2563eb;
+    background: var(--vnpost-blue-dark);
+    border-color: var(--vnpost-blue-dark);
 }
 
 #view-dashboard .btn-locton-amber {
-    background: #d97706;
-    border-color: #d97706;
-    color: #ffffff;
+    background: var(--vnpost-yellow);
+    border-color: var(--vnpost-yellow);
+    color: var(--vnpost-yellow-ink);
 }
 
 #view-dashboard .btn-locton-amber:hover {
-    background: #b45309;
-    border-color: #b45309;
+    background: var(--vnpost-yellow-hover);
+    border-color: var(--vnpost-yellow-hover);
 }
 
 /* Compact KPI strip for Auto Locton (full-width 4 columns, compact height) */
@@ -3325,10 +3481,10 @@ textarea.input-field {
     width: 22px;
     height: 22px;
     padding: 0;
-    border: 1px solid rgba(15, 118, 110, 0.28);
+    border: 1px solid rgba(0, 84, 166, 0.28);
     border-radius: 5px;
-    background: rgba(15, 118, 110, 0.08);
-    color: #0f766e;
+    background: rgba(0, 84, 166, 0.08);
+    color: var(--vnpost-blue);
     cursor: pointer;
     font-size: 11px;
     transition: background 0.15s ease, color 0.15s ease;
@@ -3336,7 +3492,7 @@ textarea.input-field {
 }
 
 .btn-trace-inline:hover {
-    background: #0f766e;
+    background: var(--vnpost-blue);
     color: #ffffff;
 }
 
@@ -3449,12 +3605,12 @@ textarea.input-field {
 }
 
 .trace-detail-table thead th {
-    background: #0f766e !important;
+    background: var(--vnpost-blue) !important;
     color: #ffffff !important;
     font-size: 11.5px;
     font-weight: 700;
     padding: 8px 10px;
-    border: 1px solid #0d9488;
+    border: 1px solid var(--vnpost-blue-dark);
     text-align: left;
     white-space: nowrap;
 }
@@ -3478,10 +3634,10 @@ textarea.input-field {
 
 .trace-detail-table tbody tr:last-child:not(.trace-empty-row) td {
     background: #fef3c7 !important;
-    color: #78350f !important;
+    color: var(--vnpost-blue-deep) !important;
     font-weight: 700;
-    border-top: 2px solid #d97706;
-    border-bottom: 2px solid #d97706;
+    border-top: 2px solid var(--vnpost-yellow);
+    border-bottom: 2px solid var(--vnpost-yellow);
 }
 
 @media (max-width: 1023px) {

@@ -1511,6 +1511,31 @@ if (sidebarBackdrop) {
     sidebarBackdrop.addEventListener("click", () => setMobileSidebarOpen(false));
 }
 
+// Desktop Sidebar Collapse (icon-only mode)
+function applySidebarCollapsed(collapsed) {
+    const appEl = document.getElementById("main-app-container");
+    const btn = document.getElementById("btn-sidebar-toggle");
+    if (appEl) appEl.classList.toggle("sidebar-collapsed", collapsed);
+    if (btn) {
+        btn.setAttribute("aria-expanded", String(!collapsed));
+        const label = collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng";
+        btn.setAttribute("aria-label", label);
+        btn.setAttribute("title", label);
+    }
+}
+
+const sidebarToggleBtn = document.getElementById("btn-sidebar-toggle");
+applySidebarCollapsed(localStorage.getItem("sidebar_collapsed") === "1");
+if (sidebarToggleBtn) {
+    sidebarToggleBtn.addEventListener("click", () => {
+        const appEl = document.getElementById("main-app-container");
+        const next = !(appEl && appEl.classList.contains("sidebar-collapsed"));
+        applySidebarCollapsed(next);
+        localStorage.setItem("sidebar_collapsed", next ? "1" : "0");
+        setTimeout(() => window.dispatchEvent(new Event("resize")), 200);
+    });
+}
+
 // Login Submit Handler (Local DB checks on python backend port 8000)
 loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1984,7 +2009,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
     // Update sidebar nav label at start
     const menuExport = document.getElementById("menu-export");
     if (menuExport) {
-        menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> Đang định vị (0%)`;
+        menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--vnpost-yellow);"></i><span>Đang định vị (0%)</span>`;
     }
 
     const batchSize = parseInt(localStorage.getItem("export_batch_size")) || 50;
@@ -2070,7 +2095,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
 
                 const menuExport = document.getElementById("menu-export");
                 if (menuExport) {
-                    menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--accent-emerald);"></i> Đang định vị (${pctText})`;
+                    menuExport.innerHTML = `<i class="fa-solid fa-spinner fa-spin" style="color: var(--vnpost-yellow);"></i><span>Đang định vị (${pctText})</span>`;
                 }
                 return;
             } catch (err) {
@@ -2151,7 +2176,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
         btnStartExport.disabled = false;
         const menuExport = document.getElementById("menu-export");
         if (menuExport) {
-            menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i> Xuất Excel (Định vị)`;
+            menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i><span>Xuất định vị</span>`;
         }
         return null;
     }
@@ -2344,7 +2369,7 @@ async function runExportLocalization({ autoDownload = true } = {}) {
         // Restore sidebar nav label
         const menuExport = document.getElementById("menu-export");
         if (menuExport) {
-            menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i> Xuất Excel (Định vị)`;
+            menuExport.innerHTML = `<i class="fa-solid fa-file-excel"></i><span>Xuất định vị</span>`;
         }
     }
 }
@@ -3027,7 +3052,7 @@ function initSettingsView() {
             if (progPct) progPct.textContent = `${pct}%`;
             if (progFill) {
                 progFill.style.width = `${pct}%`;
-                progFill.style.background = "linear-gradient(90deg, #0d9488, #10b981)";
+                progFill.style.background = "var(--vnpost-blue)";
             }
             if (runBtn) {
                 runBtn.disabled = true;
@@ -3047,7 +3072,7 @@ function initSettingsView() {
                 runBtn.innerHTML = `<i class="fa-solid fa-play"></i> Chạy tự động ngay`;
             }
             if (status.last_run_time) {
-                const color = status.last_status === "Lỗi" ? "#dc2626" : "#0f766e";
+                const color = status.last_status === "Lỗi" ? "#dc2626" : "#0054a6";
                 bar.textContent = `Lần chạy gần nhất (${status.last_run_time}): ${status.step || status.last_status}`;
                 bar.style.color = color;
             } else {
@@ -3075,7 +3100,7 @@ function initSettingsView() {
             const info = document.createElement("span");
             const icon = document.createElement("i");
             icon.className = "fa-solid fa-file-excel";
-            icon.style.color = "#0f766e";
+            icon.style.color = "#0054a6";
             const nameEl = document.createElement("strong");
             nameEl.textContent = " " + item.filename + " ";
             const meta = document.createElement("span");
