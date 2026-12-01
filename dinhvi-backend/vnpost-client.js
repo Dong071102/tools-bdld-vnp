@@ -282,6 +282,7 @@ function parseTraceDetailHtml(html, itemCode) {
   const message = alertMatch ? stripTags(alertMatch[2]) : '';
 
   const info = [];
+  let originDestRow = null;
   let summaryTopRows = [];
   let summaryDetailRows = [];
   const tables = [];
@@ -343,6 +344,20 @@ function parseTraceDetailHtml(html, itemCode) {
       continue;
     }
 
+    // Bảng 1 dòng 2 cột Nơi gửi | Nơi nhận nằm ngay trước bảng Mã vận đơn
+    if (
+      !originDestRow &&
+      summaryTopRows.length === 0 &&
+      rows.length === 1 &&
+      rows[0].cells.length === 2 &&
+      rows[0].cells[0] &&
+      rows[0].cells[1] &&
+      (/ - /.test(rows[0].cells[0]) || /VIETNAM|VN/i.test(rows[0].cells[0]))
+    ) {
+      originDestRow = rows[0].cells;
+      continue;
+    }
+
     // Bảng tóm tắt phần đầu (Nơi gửi | Nơi nhận, Mã vận đơn | Barcode, Mã KH, Đầu mối CSKH)
     if (
       summaryTopRows.length === 0 &&
@@ -377,6 +392,36 @@ function parseTraceDetailHtml(html, itemCode) {
         headers,
         rows: dataRows
       });
+    }
+  }
+
+  // Đảm bảo dòng đầu tiên của summaryTopRows luôn là Nơi gửi | Nơi nhận
+  const hasOriginDestFirst = summaryTopRows.length > 0 &&
+    summaryTopRows[0].length === 2 &&
+    !/Mã vận đơn|Mã khách hàng|Đầu mối CSKH/i.test(summaryTopRows[0][0] || '');
+
+  if (!hasOriginDestFirst) {
+    if (originDestRow) {
+      summaryTopRows = [originDestRow, ...summaryTopRows];
+    } else if (summaryDetailRows.length > 0) {
+      const findVal = (prefixRe) => {
+        for (const r of summaryDetailRows) {
+          for (const c of r) {
+            const m = prefixRe.exec(c || '');
+            if (m && m[1]) return m[1].trim();
+          }
+        }
+        return '';
+      };
+      const originBc = findVal(/Bưu cục chấp nhận\s*:\s*(.+)/i);
+      const originCountry = findVal(/Nước chấp nhận\s*:\s*(.+)/i);
+      const destBc = findVal(/Bưu cục phát\s*:\s*(.+)/i);
+      const destCountry = findVal(/Nước phát\s*:\s*(.+)/i);
+      const leftText = [originBc, originCountry].filter(Boolean).join(' - ');
+      const rightText = [destBc, destCountry].filter(Boolean).join(' - ');
+      if (leftText || rightText) {
+        summaryTopRows = [[leftText, rightText], ...summaryTopRows];
+      }
     }
   }
 
