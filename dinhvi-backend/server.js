@@ -420,7 +420,7 @@ app.post('/api/vnpost/auto-session', authenticateToken, (req, res) =>
   upsertVnpostSession(req, res, { requireValidIndex: true, auto: true })
 );
 
-// Định vị chi tiết 1 bưu gửi qua BCCP.aspx?act=Trace
+// Định vị chi tiết 1 bưu gửi qua BCCP.aspx?act=Trace (tự động giải captcha tạo luồng nếu chưa có luồng sống)
 app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
   const itemCode = String(req.body?.itemCode || '').trim().toUpperCase();
   if (!itemCode) {
@@ -428,20 +428,25 @@ app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
   }
 
   try {
-    // Ưu tiên cookie còn sống của chính user đang đăng nhập; nếu không có thì mượn cookie còn sống của admin
-    const selfUser = await get(`SELECT vnpost_cookie FROM users WHERE username = ?`, [req.user.username]);
-    const candidates = [...parseCookiesArray(selfUser?.vnpost_cookie).filter(Boolean)];
-
+    // 1. Ưu tiên cookie còn sống của chính user đang đăng nhập
+    const selfUser = await get(
+      `SELECT username, vnpost_cookie, vnpost_username, vnpost_password FROM users WHERE username = ?`,
+      [req.user.username]
+    );
     let activeCookie = null;
-    for (const ck of candidates) {
+    for (const ck of parseCookiesArray(selfUser?.vnpost_cookie).filter(Boolean)) {
       if (await checkVnpostCookieActive(ck)) {
         activeCookie = ck;
         break;
       }
     }
 
+    // 2. Nếu user chưa có luồng sống, mượn luồng còn sống của admin
+    let adminUsers = [];
     if (!activeCookie) {
-      const adminUsers = await all(`SELECT vnpost_cookie FROM users WHERE role = 'admin' AND vnpost_cookie IS NOT NULL`);
+      adminUsers = await all(
+        `SELECT username, vnpost_cookie, vnpost_username, vnpost_password FROM users WHERE role = 'admin'`
+      );
       for (const adm of adminUsers) {
         for (const ck of parseCookiesArray(adm.vnpost_cookie).filter(Boolean)) {
           if (await checkVnpostCookieActive(ck)) {
@@ -453,14 +458,35 @@ app.post('/api/vnpost/trace-item', authenticateToken, async (req, res) => {
       }
     }
 
+    // 3. Nếu chưa có luồng nào hoạt động -> tự động giải captcha bằng AI để tạo luồng mới và lưu DB
+    let autoConnected = false;
     if (!activeCookie) {
-      return res.status(401).json({
-        error: 'Chưa có luồng VNPost nào đang hoạt động. Vui lòng vào mục Xuất định vị để kết nối luồng (hoặc bấm Tự động tạo luồng).'
-      });
+      const credUser = (selfUser?.vnpost_username && selfUser?.vnpost_password)
+        ? selfUser
+        : adminUsers.find(a => a.vnpost_username && a.vnpost_password);
+
+      if (!credUser) {
+        return res.status(401).json({
+          error: 'Chưa có luồng VNPost hoạt động và chưa có tài khoản nào cấu hình mật khẩu VNPost để tự động kết nối.'
+        });
+      }
+
+      console.log(`[Trace Item] Chưa có luồng sống -> tự động giải captcha tạo luồng cho ${credUser.username}...`);
+      const authHeader = req.headers.authorization || req.query.authorization;
+      const loginRes = await loginWithAutoCaptcha(credUser.vnpost_username, credUser.vnpost_password, authHeader);
+      if (!loginRes.success) {
+        return res.status(401).json({ error: loginRes.error || 'Tự động kết nối luồng VNPost thất bại.' });
+      }
+
+      activeCookie = formatCookiesObj(loginRes.cookies);
+      const cookiesArray = parseCookiesArray(credUser.vnpost_cookie);
+      cookiesArray[0] = activeCookie;
+      await run(`UPDATE users SET vnpost_cookie = ? WHERE username = ?`, [JSON.stringify(cookiesArray), credUser.username]);
+      autoConnected = true;
     }
 
     const result = await traceItemFromVnpost(itemCode, activeCookie);
-    return res.json({ success: true, ...result });
+    return res.json({ success: true, autoConnected, ...result });
   } catch (err) {
     console.error('[Trace Item Error]:', err.message);
     const status = err.message.includes('hết hạn') ? 401 : 500;
