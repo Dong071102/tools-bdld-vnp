@@ -3188,7 +3188,61 @@ textarea.input-field {
     font-size: 13px;
     font-weight: 700;
     color: var(--text-primary, #0f172a);
-    margin: 12px 0 6px 0;
+    margin: 14px 0 6px 0;
+}
+
+/* VNPost-style 2-column trace summary card */
+.trace-vnpost-card {
+    border: 1px solid #94a3b8;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #ffffff;
+    margin-bottom: 14px;
+    font-size: 12.5px;
+    color: #0f172a;
+}
+
+.trace-vnpost-header-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.trace-vnpost-header-table td {
+    border-bottom: 1px solid #cbd5e1;
+    border-right: 1px solid #cbd5e1;
+    padding: 6px 10px;
+    vertical-align: middle;
+    line-height: 1.45;
+}
+
+.trace-vnpost-header-table td:last-child {
+    border-right: none;
+}
+
+.trace-vnpost-header-table tr:first-child td {
+    text-align: center;
+    font-weight: 700;
+    font-size: 13px;
+    color: #166534;
+    background: #f8fafc;
+}
+
+.trace-vnpost-detail-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.trace-vnpost-detail-table td {
+    width: 50%;
+    padding: 3px 10px;
+    vertical-align: top;
+    line-height: 1.45;
+    border-bottom: 1px dashed #f1f5f9;
+}
+
+.trace-vnpost-detail-table td strong.trace-kv-label {
+    color: #334155;
+    font-weight: 600;
 }
 
 @media (max-width: 1023px) {

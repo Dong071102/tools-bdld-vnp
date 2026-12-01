@@ -5404,6 +5404,48 @@ async function openTraceItemModal(itemCode) {
             sections.push(`<div class="alert" style="display:block; margin-bottom: 12px; background: rgba(245, 158, 11, 0.12); color: #b45309; padding: 10px 12px; border-radius: 8px; font-size: 13px;"><i class="fa-solid fa-circle-info"></i> ${escapeTraceHtml(data.message)}</div>`);
         }
 
+        if (data.summaryCard) {
+            const formatKvCell = (raw) => {
+                const txt = String(raw || "").trim();
+                if (!txt) return "";
+                const idx = txt.indexOf(":");
+                if (idx > 0 && idx <= 40) {
+                    const lbl = txt.slice(0, idx + 1);
+                    const val = txt.slice(idx + 1).trim();
+                    return `<strong class="trace-kv-label">${escapeTraceHtml(lbl)}</strong> ${escapeTraceHtml(val)}`;
+                }
+                return escapeTraceHtml(txt);
+            };
+
+            const headerRowsHtml = (data.summaryCard.headerRows || []).map((rowCells, rIdx) => {
+                const tds = rowCells.map(cell => {
+                    const cs = cell.colspan > 1 ? ` colspan="${cell.colspan}"` : "";
+                    let htmlVal = escapeTraceHtml(cell.text);
+                    if (rIdx > 0) {
+                        htmlVal = htmlVal
+                            .replace(new RegExp(`(${escapeTraceHtml(cleanCode)})`, "g"), `<strong style="color:#dc2626;">$1</strong>`)
+                            .replace(/(1900\s*545481)/g, `<strong style="color:#dc2626;">$1</strong>`);
+                    }
+                    return `<td${cs}>${htmlVal}</td>`;
+                }).join("");
+                return `<tr>${tds}</tr>`;
+            }).join("");
+
+            const detailRowsHtml = (data.summaryCard.detailRows || []).map(pair => `
+                <tr>
+                    <td>${formatKvCell(pair[0])}</td>
+                    <td>${formatKvCell(pair[1])}</td>
+                </tr>
+            `).join("");
+
+            sections.push(`
+                <div class="trace-vnpost-card">
+                    ${headerRowsHtml ? `<table class="trace-vnpost-header-table"><tbody>${headerRowsHtml}</tbody></table>` : ""}
+                    ${detailRowsHtml ? `<table class="trace-vnpost-detail-table"><tbody>${detailRowsHtml}</tbody></table>` : ""}
+                </div>
+            `);
+        }
+
         if (Array.isArray(data.info) && data.info.length > 0) {
             const infoCards = data.info.map(item => `
                 <div class="trace-info-item">
