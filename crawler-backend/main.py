@@ -70,7 +70,8 @@ AUTO_EXPORT_DIR = os.getenv(
     "AUTO_EXPORT_DIR",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_exports"),
 )
-MAX_AUTO_EXPORTS = 30
+MAX_AUTO_EXPORTS = 14
+AUTO_EXPORT_RETENTION_DAYS = 7
 DEFAULT_SCHEDULE_CONFIG = {
     "crawl_times": ["05:00", "12:00", "18:00"],
     "auto_export_enabled": False,
@@ -381,37 +382,93 @@ def _build_ton_export_workbook(
         conn.close()
 
 
+def save_auto_locton_to_db(
+    filename: str,
+    created_str: str,
+    loai_ton_list: list[str],
+    stats: dict,
+    data: dict,
+    excel_bytes: bytes,
+) -> None:
+    """Lưu kết quả đối soát lọc tồn tự động vào SQL Server và giữ tối đa 7 ngày / 14 buổi gần nhất."""
+    import pymssql
+    conn = get_connection(with_db=True)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO auto_locton_history
+                    (filename, created_at_str, created_at, loai_ton_json, stats_json, data_json, excel_bytes, file_size)
+                VALUES (%s, %s, GETDATE(), %s, %s, %s, %s, %s)
+                """,
+                (
+                    filename,
+                    created_str,
+                    json.dumps(loai_ton_list or [], ensure_ascii=False),
+                    json.dumps(stats or {}, ensure_ascii=False),
+                    json.dumps(data or {}, ensure_ascii=False),
+                    pymssql.Binary(excel_bytes),
+                    len(excel_bytes),
+                ),
+            )
+            # Xóa bản ghi quá 7 ngày
+            cursor.execute(
+                "DELETE FROM auto_locton_history WHERE created_at < DATEADD(day, -%s, GETDATE())",
+                (AUTO_EXPORT_RETENTION_DAYS,),
+            )
+            # Giữ tối đa MAX_AUTO_EXPORTS (14 buổi gần nhất)
+            cursor.execute(
+                f"""
+                DELETE FROM auto_locton_history
+                WHERE id NOT IN (
+                    SELECT TOP {MAX_AUTO_EXPORTS} id
+                    FROM auto_locton_history
+                    ORDER BY created_at DESC, id DESC
+                )
+                """
+            )
+    finally:
+        conn.close()
+
+
 def list_recent_auto_exports() -> list[dict]:
-    if not os.path.isdir(AUTO_EXPORT_DIR):
+    """Lấy danh sách metadata các buổi đối soát lọc tồn tự động trong 7 ngày / 14 buổi gần nhất từ DB."""
+    try:
+        conn = get_connection(with_db=True)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT TOP {MAX_AUTO_EXPORTS} filename, file_size, created_at_str, stats_json
+                    FROM auto_locton_history
+                    WHERE created_at >= DATEADD(day, -%s, GETDATE())
+                    ORDER BY created_at DESC, id DESC
+                    """,
+                    (AUTO_EXPORT_RETENTION_DAYS,),
+                )
+                rows = cursor.fetchall()
+        finally:
+            conn.close()
+
+        items = []
+        for r in rows:
+            stats = None
+            if r[3]:
+                try:
+                    stats = json.loads(r[3])
+                except Exception:
+                    pass
+            items.append({
+                "filename": r[0],
+                "size": int(r[1] or 0),
+                "created_at": r[2] or "",
+                "has_result": True,
+                "stats": stats,
+            })
+        return items
+    except Exception as e:
+        logger.warning(f"Could not list auto_locton_history from DB: {e}")
         return []
-    files = []
-    for name in os.listdir(AUTO_EXPORT_DIR):
-        if not name.endswith(".xlsx"):
-            continue
-        full = os.path.join(AUTO_EXPORT_DIR, name)
-        if not os.path.isfile(full):
-            continue
-        st = os.stat(full)
-        meta_path = os.path.splitext(full)[0] + ".json"
-        stats = None
-        has_json = os.path.isfile(meta_path)
-        if has_json:
-            try:
-                with open(meta_path, "r", encoding="utf-8") as mf:
-                    parsed = json.load(mf)
-                    stats = parsed.get("stats")
-            except Exception:
-                pass
-        files.append({
-            "filename": name,
-            "size": st.st_size,
-            "created_at": datetime.fromtimestamp(st.st_mtime, VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
-            "has_result": has_json,
-            "stats": stats,
-            "_mtime": st.st_mtime,
-        })
-    files.sort(key=lambda x: x["_mtime"], reverse=True)
-    return [{k: v for k, v in f.items() if k != "_mtime"} for f in files[:MAX_AUTO_EXPORTS]]
 
 
 def _get_vnpost_service_user():
@@ -585,32 +642,22 @@ def run_daily_auto_export(loai_ton_list: Optional[list[str]] = None) -> dict:
             ts = now_vn.strftime("%Y%m%d_%H%M%S")
             created_str = now_vn.strftime("%Y-%m-%d %H:%M:%S")
             filename = f"Loc_ton_tudong_{ts}.xlsx"
-            xlsx_path = os.path.join(AUTO_EXPORT_DIR, filename)
-            json_path = os.path.splitext(xlsx_path)[0] + ".json"
 
-            with open(xlsx_path, "wb") as f:
-                f.write(excel_res.content)
-            with open(json_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "filename": filename,
-                        "created_at": created_str,
-                        "loai_ton": loai_ton_list or [],
-                        "stats": locton_stats,
-                        "data": locton_data,
-                    },
-                    f,
-                    ensure_ascii=False,
-                )
+            save_auto_locton_to_db(
+                filename=filename,
+                created_str=created_str,
+                loai_ton_list=loai_ton_list or [],
+                stats=locton_stats,
+                data=locton_data,
+                excel_bytes=excel_res.content,
+            )
 
-            _cleanup_old_auto_exports()
-
-            size = os.path.getsize(xlsx_path)
+            size = len(excel_res.content)
             auto_locton_state["progress"] = 100
             auto_locton_state["last_status"] = "Thành công"
             auto_locton_state["step"] = f"Hoàn tất: {filename} (Tồn thực tế: {locton_stats.get('bang1Count', 0)}, Trạng thái khác: {locton_stats.get('bang2Count', 0)})"
             auto_locton_state["last_filename"] = filename
-            logger.info(f"Daily auto-locton saved: {filename} ({size} bytes, stats={locton_stats})")
+            logger.info(f"Daily auto-locton saved to DB: {filename} ({size} bytes, stats={locton_stats})")
             return {
                 "filename": filename,
                 "size": size,
@@ -1903,11 +1950,37 @@ def api_get_auto_export_result(filename: str, _user: dict = Depends(get_current_
     safe_name = os.path.basename(filename)
     if safe_name != filename or not safe_name.endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+
+    conn = get_connection(with_db=True)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT created_at_str, loai_ton_json, stats_json, data_json
+                FROM auto_locton_history
+                WHERE filename = %s
+                """,
+                (safe_name,),
+            )
+            row = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if row:
+        return {
+            "filename": safe_name,
+            "created_at": row[0] or "",
+            "loai_ton": json.loads(row[1]) if row[1] else [],
+            "stats": json.loads(row[2]) if row[2] else {},
+            "data": json.loads(row[3]) if row[3] else {},
+        }
+
+    # Dự phòng file cũ trên đĩa (nếu còn)
     json_path = os.path.splitext(os.path.join(AUTO_EXPORT_DIR, safe_name))[0] + ".json"
-    if not os.path.isfile(json_path):
-        raise HTTPException(status_code=404, detail="Không tìm thấy dữ liệu đối soát của file này.")
-    with open(json_path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    if os.path.isfile(json_path):
+        with open(json_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    raise HTTPException(status_code=404, detail="Không tìm thấy dữ liệu đối soát của file này.")
 
 
 @app.get("/api/auto-exports/download/{filename}")
@@ -1915,14 +1988,33 @@ def api_download_auto_export(filename: str, _user: dict = Depends(get_current_us
     safe_name = os.path.basename(filename)
     if safe_name != filename or not safe_name.endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
+
+    conn = get_connection(with_db=True)
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT excel_bytes FROM auto_locton_history WHERE filename = %s",
+                (safe_name,),
+            )
+            row = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if row and row[0]:
+        return Response(
+            content=bytes(row[0]),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        )
+
     filepath = os.path.join(AUTO_EXPORT_DIR, safe_name)
-    if not os.path.isfile(filepath):
-        raise HTTPException(status_code=404, detail="Không tìm thấy file.")
-    return FileResponse(
-        filepath,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=safe_name,
-    )
+    if os.path.isfile(filepath):
+        return FileResponse(
+            filepath,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename=safe_name,
+        )
+    raise HTTPException(status_code=404, detail="Không tìm thấy file.")
 
 
 # --- CAPTCHA SOLVER (dùng cho tự động tạo luồng ở dinhvi-backend) ---

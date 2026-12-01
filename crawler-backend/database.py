@@ -169,6 +169,23 @@ def init_db():
             """)
 
             cursor.execute("""
+                IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'auto_locton_history')
+                BEGIN
+                    CREATE TABLE auto_locton_history (
+                        id INT IDENTITY(1,1) PRIMARY KEY,
+                        filename VARCHAR(255) UNIQUE NOT NULL,
+                        created_at_str VARCHAR(32) NOT NULL,
+                        created_at DATETIME DEFAULT GETDATE(),
+                        loai_ton_json NVARCHAR(MAX),
+                        stats_json NVARCHAR(MAX),
+                        data_json NVARCHAR(MAX),
+                        excel_bytes VARBINARY(MAX),
+                        file_size INT DEFAULT 0
+                    )
+                END
+            """)
+
+            cursor.execute("""
                 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'pos_config')
                 BEGIN
                     CREATE TABLE pos_config (
