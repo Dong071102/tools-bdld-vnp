@@ -5404,49 +5404,59 @@ async function openTraceItemModal(itemCode) {
             sections.push(`<div class="alert" style="display:block; margin-bottom: 12px; background: rgba(245, 158, 11, 0.12); color: #b45309; padding: 10px 12px; border-radius: 8px; font-size: 13px;"><i class="fa-solid fa-circle-info"></i> ${escapeTraceHtml(data.message)}</div>`);
         }
 
-        if (data.summaryCard) {
-            const formatKvCell = (raw) => {
-                const txt = String(raw || "").trim();
-                if (!txt) return "";
-                const idx = txt.indexOf(":");
-                if (idx > 0 && idx <= 40) {
-                    const lbl = txt.slice(0, idx + 1);
-                    const val = txt.slice(idx + 1).trim();
-                    return `<strong class="trace-kv-label">${escapeTraceHtml(lbl)}</strong> ${escapeTraceHtml(val)}`;
-                }
-                return escapeTraceHtml(txt);
-            };
+        const formatDetailCellHtml = (rawText) => {
+            const safe = escapeTraceHtml(rawText || "");
+            const colonIdx = safe.indexOf(":");
+            if (colonIdx > 0 && colonIdx <= 42) {
+                const lbl = safe.slice(0, colonIdx + 1);
+                const val = safe.slice(colonIdx + 1);
+                return `<span class="trace-bccp-kv-label">${lbl}</span>${val}`;
+            }
+            return safe;
+        };
 
-            const headerRowsHtml = (data.summaryCard.headerRows || []).map((rowCells, rIdx) => {
-                const tds = rowCells.map(cell => {
-                    const cs = cell.colspan > 1 ? ` colspan="${cell.colspan}"` : "";
-                    let htmlVal = escapeTraceHtml(cell.text);
-                    if (rIdx > 0) {
-                        htmlVal = htmlVal
-                            .replace(new RegExp(`(${escapeTraceHtml(cleanCode)})`, "g"), `<strong style="color:#dc2626;">$1</strong>`)
-                            .replace(/(1900\s*545481)/g, `<strong style="color:#dc2626;">$1</strong>`);
+        const formatTopCellHtml = (rawCell) => {
+            const s = String(rawCell || "");
+            if (s.startsWith("__IMG__")) {
+                const imgSrc = s.slice(7);
+                return `<img src="${escapeTraceHtml(imgSrc)}" alt="Barcode" style="max-height: 44px; max-width: 100%; display: block; margin: 0 auto;" />`;
+            }
+            let safe = escapeTraceHtml(s);
+            safe = safe.replace(new RegExp(escapeTraceHtml(cleanCode), "g"), `<span class="trace-bccp-code-highlight">${escapeTraceHtml(cleanCode)}</span>`);
+            safe = safe.replace(/(\[COD\]|1900\s*545481)/g, `<span class="trace-bccp-code-highlight">$1</span>`);
+            return safe;
+        };
+
+        const hasSummaryTop = Array.isArray(data.summaryTopRows) && data.summaryTopRows.length > 0;
+        const hasSummaryDetail = Array.isArray(data.summaryDetailRows) && data.summaryDetailRows.length > 0;
+
+        if (hasSummaryTop || hasSummaryDetail) {
+            let sheetInner = "";
+            if (hasSummaryTop) {
+                const topRowsHtml = data.summaryTopRows.map(cells => {
+                    if (cells.length === 1) {
+                        return `<tr><td colspan="2">${formatTopCellHtml(cells[0])}</td></tr>`;
                     }
-                    return `<td${cs}>${htmlVal}</td>`;
+                    return `<tr><td style="width: 50%;">${formatTopCellHtml(cells[0])}</td><td style="width: 50%;">${formatTopCellHtml(cells[1] || "")}</td></tr>`;
                 }).join("");
-                return `<tr>${tds}</tr>`;
-            }).join("");
-
-            const detailRowsHtml = (data.summaryCard.detailRows || []).map(pair => `
-                <tr>
-                    <td>${formatKvCell(pair[0])}</td>
-                    <td>${formatKvCell(pair[1])}</td>
-                </tr>
-            `).join("");
-
-            sections.push(`
-                <div class="trace-vnpost-card">
-                    ${headerRowsHtml ? `<table class="trace-vnpost-header-table"><tbody>${headerRowsHtml}</tbody></table>` : ""}
-                    ${detailRowsHtml ? `<table class="trace-vnpost-detail-table"><tbody>${detailRowsHtml}</tbody></table>` : ""}
-                </div>
-            `);
-        }
-
-        if (Array.isArray(data.info) && data.info.length > 0) {
+                sheetInner += `<table class="trace-bccp-top"><tbody>${topRowsHtml}</tbody></table>`;
+            }
+            if (hasSummaryDetail) {
+                const detailRowsHtml = data.summaryDetailRows.map(cells => {
+                    if (cells.length === 1) {
+                        return `<tr><td colspan="2">${formatDetailCellHtml(cells[0])}</td></tr>`;
+                    }
+                    if (cells.length === 4) {
+                        const left = cells[0] ? `${cells[0]} ${cells[1] || ""}`.trim() : (cells[1] || "");
+                        const right = cells[2] ? `${cells[2]} ${cells[3] || ""}`.trim() : (cells[3] || "");
+                        return `<tr><td style="width: 50%;">${formatDetailCellHtml(left)}</td><td style="width: 50%;">${formatDetailCellHtml(right)}</td></tr>`;
+                    }
+                    return `<tr><td style="width: 50%;">${formatDetailCellHtml(cells[0])}</td><td style="width: 50%;">${formatDetailCellHtml(cells[1] || "")}</td></tr>`;
+                }).join("");
+                sheetInner += `<table class="trace-bccp-detail"><tbody>${detailRowsHtml}</tbody></table>`;
+            }
+            sections.push(`<div class="trace-bccp-sheet">${sheetInner}</div>`);
+        } else if (Array.isArray(data.info) && data.info.length > 0) {
             const infoCards = data.info.map(item => `
                 <div class="trace-info-item">
                     <span class="trace-info-label">${escapeTraceHtml(item.label)}</span>

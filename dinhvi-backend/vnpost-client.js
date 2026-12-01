@@ -265,37 +265,6 @@ function stripTags(html) {
   return decodeHtmlEntities((html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ' '));
 }
 
-const DEFAULT_TRACE_TABLE_TITLES = [
-  'Dịch vụ GTGT',
-  'Thông tin trạng thái',
-  'Thông tin chuyến thư',
-  'Thông tin giao nhận BĐ10',
-  'Thông tin trạng thái giao nhận BĐ10'
-];
-
-function guessTraceTableTitle(headers, rows, fallbackIdx) {
-  const hText = (headers || []).join(' ').toLowerCase();
-  const bodyText = (rows || []).slice(0, 2).map(r => r.join(' ')).join(' ').toLowerCase();
-  const allText = `${hText} ${bodyText}`;
-
-  if (hText.includes('gtgt') || hText.includes('dịch vụ cộng thêm') || hText.includes('tiền cước') && hText.includes('dịch vụ')) {
-    return 'Dịch vụ GTGT';
-  }
-  if (hText.includes('bđ10') || hText.includes('bd10')) {
-    if (hText.includes('trạng thái') || allText.includes('xác nhận')) {
-      return 'Thông tin trạng thái giao nhận BĐ10';
-    }
-    return 'Thông tin giao nhận BĐ10';
-  }
-  if (hText.includes('chuyến thư') || hText.includes('số hiệu túi') || hText.includes('bưu cục đóng')) {
-    return 'Thông tin chuyến thư';
-  }
-  if (hText.includes('trạng thái') && (hText.includes('ngày') || hText.includes('giờ') || hText.includes('bưu cục'))) {
-    return 'Thông tin trạng thái';
-  }
-  return DEFAULT_TRACE_TABLE_TITLES[fallbackIdx] || `Chi tiết định vị #${fallbackIdx + 1}`;
-}
-
 function parseTraceDetailHtml(html, itemCode) {
   // Lấy phần nội dung chính (bỏ header/menu/footer và script/style)
   let body = html
@@ -312,15 +281,22 @@ function parseTraceDetailHtml(html, itemCode) {
   const alertMatch = alertRe.exec(body);
   const message = alertMatch ? stripTags(alertMatch[2]) : '';
 
-  const summaryHeaderRows = [];
-  const summaryDetailRows = [];
   const info = [];
+  let summaryTopRows = [];
+  let summaryDetailRows = [];
   const tables = [];
 
-  // Trích xuất từng bảng dữ liệu lá (không chứa <table> con)
+  const DEFAULT_TRACE_TABLE_TITLES = [
+    'Dịch vụ GTGT',
+    'Thông tin trạng thái',
+    'Thông tin chuyến thư',
+    'Thông tin giao nhận BĐ10',
+    'Thông tin trạng thái giao nhận BĐ10'
+  ];
+
+  // Trích xuất từng bảng dữ liệu (bỏ qua bảng lồng nhau bằng cách lấy các table lá không chứa <table con)
   const leafTableRe = /<table\b[^>]*>(?:(?!<table\b)[\s\S])*?<\/table>/gi;
   let tblMatch;
-  let tableIdx = 0;
 
   while ((tblMatch = leafTableRe.exec(body)) !== null) {
     const tblHtml = tblMatch[0];
@@ -335,80 +311,76 @@ function parseTraceDetailHtml(html, itemCode) {
     while ((trMatch = trRe.exec(tblHtml)) !== null) {
       const trHtml = trMatch[1];
       const cells = [];
-      const cellMeta = [];
       const cellRe = /<(t[hd])\b([^>]*)>([\s\S]*?)<\/\1>/gi;
       let cellMatch;
       let isHeaderRow = false;
       while ((cellMatch = cellRe.exec(trHtml)) !== null) {
         if (cellMatch[1].toLowerCase() === 'th') isHeaderRow = true;
-        const colspanM = /colspan=["']?(\d+)["']?/i.exec(cellMatch[2] || '');
-        const colspan = colspanM ? parseInt(colspanM[1], 10) : 1;
-        const text = stripTags(cellMatch[3]);
-        cells.push(text);
-        cellMeta.push({ text, colspan });
+        const innerHtml = cellMatch[3];
+        const text = stripTags(innerHtml);
+        // Nếu cell chứa ảnh barcode (không có text), giữ lại marker hoặc src ảnh
+        if (!text && /<img\b/i.test(innerHtml)) {
+          const srcM = /src=["']([^"']+)["']/i.exec(innerHtml);
+          const rawSrc = srcM ? srcM[1] : '';
+          const fullSrc = rawSrc
+            ? (rawSrc.startsWith('data:') || rawSrc.startsWith('http') ? rawSrc : `${BASE_URL}/${rawSrc.replace(/^\//, '')}`)
+            : '';
+          cells.push(fullSrc ? `__IMG__${fullSrc}` : '');
+        } else {
+          cells.push(text);
+        }
       }
       if (cells.some(c => c !== '')) {
-        rows.push({ isHeader: isHeaderRow, cells, cellMeta });
+        rows.push({ isHeader: isHeaderRow, cells });
       }
     }
 
     if (rows.length === 0) continue;
 
     const joinedText = rows.map(r => r.cells.join(' ')).join(' ');
+    // Bỏ qua bảng radio chọn loại tra cứu
     if (/Bưu gửi\/Bản kê BĐ10/i.test(joinedText) && /Số hiệu túi/i.test(joinedText)) {
       continue;
     }
 
-    // 1. Bảng phần đầu phiếu thông tin bưu gửi (Bưu cục gửi/nhận, Mã vận đơn, Mã KH, Đầu mối CSKH)
+    // Bảng tóm tắt phần đầu (Nơi gửi | Nơi nhận, Mã vận đơn | Barcode, Mã KH, Đầu mối CSKH)
     if (
-      summaryHeaderRows.length === 0 &&
-      (/Mã vận đơn\/Số hiệu|Đầu mối CSKH|Mã khách hàng:/i.test(joinedText))
+      summaryTopRows.length === 0 &&
+      (/Mã vận đơn\/Số hiệu|Đầu mối CSKH|Mã khách hàng/i.test(joinedText))
     ) {
-      for (const r of rows) {
-        summaryHeaderRows.push(r.cellMeta);
-      }
+      summaryTopRows = rows.map(r => r.cells);
       continue;
     }
 
-    // 2. Bảng chi tiết 2 cột (Số hiệu / Nước chấp nhận / Bưu cục chấp nhận / Người gửi / Cước chính / Bưu tá phát hàng...)
+    // Bảng thông tin chi tiết 2 cột trái/phải (Số hiệu, Nước chấp nhận, Bưu cục chấp nhận, Người gửi/nhận, Cước, Khối lượng...)
     if (
       summaryDetailRows.length === 0 &&
-      (/Bưu cục chấp nhận:|Người gửi:|Cước chính:|Khối lượng thực tế:/i.test(joinedText))
+      (/Bưu cục chấp nhận|Nước chấp nhận|Cước chính|Khối lượng thực tế/i.test(joinedText))
     ) {
-      for (const r of rows) {
-        if (r.cells.length === 2) {
-          summaryDetailRows.push([r.cells[0], r.cells[1]]);
-        } else if (r.cells.length === 4) {
-          const left = [r.cells[0], r.cells[1]].filter(Boolean).join(' ');
-          const right = [r.cells[2], r.cells[3]].filter(Boolean).join(' ');
-          summaryDetailRows.push([left, right]);
-        } else {
-          summaryDetailRows.push([r.cells.join(' '), '']);
-        }
-      }
+      summaryDetailRows = rows.map(r => r.cells);
       continue;
     }
 
-    // 3. Các bảng dữ liệu chi tiết phía dưới (Dịch vụ GTGT, Trạng thái, Chuyến thư, BĐ10...)
+    // Tìm tiêu đề ngay trước bảng (nếu có)
+    const beforeSnippet = body.slice(Math.max(0, tblMatch.index - 250), tblMatch.index);
+    const titleMatch = /<(?:h[1-6]|div|span|p|legend|b|strong)\b[^>]*>([^<]{3,120})<\/(?:h[1-6]|div|span|p|legend|b|strong)>\s*$/i.exec(beforeSnippet.trim());
+    const detectedTitle = titleMatch ? decodeHtmlEntities(titleMatch[1]) : '';
+
     const hasHeader = rows[0].isHeader;
     const headers = rows[0].cells;
     const dataRows = rows.slice(1).map(r => r.cells);
     if (dataRows.length > 0 || hasHeader) {
-      const title = guessTraceTableTitle(headers, dataRows, tableIdx);
-      tableIdx++;
-      tables.push({ title, headers, rows: dataRows });
+      const idx = tables.length;
+      const defaultTitle = DEFAULT_TRACE_TABLE_TITLES[idx] || detectedTitle || `Chi tiết định vị #${idx + 1}`;
+      tables.push({
+        title: defaultTitle,
+        headers,
+        rows: dataRows
+      });
     }
   }
 
-  return {
-    itemCode,
-    message,
-    summaryCard: (summaryHeaderRows.length > 0 || summaryDetailRows.length > 0)
-      ? { headerRows: summaryHeaderRows, detailRows: summaryDetailRows }
-      : null,
-    info,
-    tables
-  };
+  return { itemCode, message, info, summaryTopRows, summaryDetailRows, tables };
 }
 
 const TRACE_FORM_CACHE_TTL_MS = 3 * 60 * 1000;

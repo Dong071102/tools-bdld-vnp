@@ -3191,8 +3191,8 @@ textarea.input-field {
     margin: 14px 0 6px 0;
 }
 
-/* VNPost-style 2-column trace summary card */
-.trace-vnpost-card {
+/* BCCP-style 2-panel summary sheet (matching official BCCP Trace layout) */
+.trace-bccp-sheet {
     border: 1px solid #94a3b8;
     border-radius: 6px;
     overflow: hidden;
@@ -3202,47 +3202,58 @@ textarea.input-field {
     color: #0f172a;
 }
 
-.trace-vnpost-header-table {
+.trace-bccp-top {
     width: 100%;
     border-collapse: collapse;
+    table-layout: fixed;
 }
 
-.trace-vnpost-header-table td {
-    border-bottom: 1px solid #cbd5e1;
-    border-right: 1px solid #cbd5e1;
-    padding: 6px 10px;
+.trace-bccp-top td {
+    border-bottom: 1px solid #94a3b8;
+    border-right: 1px solid #94a3b8;
+    padding: 7px 10px;
     vertical-align: middle;
-    line-height: 1.45;
+    word-break: break-word;
 }
 
-.trace-vnpost-header-table td:last-child {
+.trace-bccp-top td:last-child {
     border-right: none;
 }
 
-.trace-vnpost-header-table tr:first-child td {
+.trace-bccp-top tr:first-child td {
     text-align: center;
     font-weight: 700;
-    font-size: 13px;
-    color: #166534;
+    font-size: 13.5px;
+    color: #15803d;
     background: #f8fafc;
 }
 
-.trace-vnpost-detail-table {
+.trace-bccp-detail {
     width: 100%;
     border-collapse: collapse;
+    table-layout: fixed;
 }
 
-.trace-vnpost-detail-table td {
-    width: 50%;
-    padding: 3px 10px;
+.trace-bccp-detail td {
+    padding: 4px 10px;
     vertical-align: top;
+    font-size: 12.5px;
     line-height: 1.45;
-    border-bottom: 1px dashed #f1f5f9;
+    word-break: break-word;
 }
 
-.trace-vnpost-detail-table td strong.trace-kv-label {
-    color: #334155;
-    font-weight: 600;
+.trace-bccp-detail tr:nth-child(even) td {
+    background: #fafaf9;
+}
+
+.trace-bccp-kv-label {
+    font-weight: 700;
+    color: #1e293b;
+}
+
+.trace-bccp-code-highlight {
+    color: #dc2626;
+    font-weight: 700;
 }
 
 @media (max-width: 1023px) {
