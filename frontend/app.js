@@ -5468,14 +5468,14 @@ async function openTraceItemModal(itemCode) {
 
         if (Array.isArray(data.tables) && data.tables.length > 0) {
             data.tables.forEach(tbl => {
-                const headHtml = (tbl.headers || []).map(h => `<th style="font-size: 11px; padding: 7px 8px; white-space: nowrap;">${escapeTraceHtml(h)}</th>`).join("");
+                const headHtml = (tbl.headers || []).map(h => `<th>${escapeTraceHtml(h)}</th>`).join("");
                 const rowsHtml = (tbl.rows || []).length > 0
-                    ? tbl.rows.map(r => `<tr>${r.map(c => `<td style="font-size: 12px; padding: 7px 8px; line-height: 1.5;">${escapeTraceHtml(c).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`).join("")
-                    : `<tr><td colspan="${Math.max(1, (tbl.headers || []).length)}" class="text-center text-muted" style="padding: 14px;">Không có dữ liệu</td></tr>`;
+                    ? tbl.rows.map(r => `<tr>${r.map(c => `<td>${escapeTraceHtml(c).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`).join("")
+                    : `<tr class="trace-empty-row"><td colspan="${Math.max(1, (tbl.headers || []).length)}" class="text-center text-muted" style="padding: 14px;">Không có dữ liệu</td></tr>`;
                 sections.push(`
                     <div class="trace-section-title">${escapeTraceHtml(tbl.title || "Hành trình bưu gửi")}</div>
-                    <div class="table-container" style="margin-bottom: 14px; overflow-x: auto; overflow-y: visible; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 8px;">
-                        <table class="table">
+                    <div class="table-container" style="margin-bottom: 14px; overflow-x: auto; overflow-y: visible; border: 1px solid #94a3b8; border-radius: 8px;">
+                        <table class="table trace-detail-table">
                             <thead><tr>${headHtml}</tr></thead>
                             <tbody>${rowsHtml}</tbody>
                         </table>
