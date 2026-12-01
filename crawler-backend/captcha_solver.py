@@ -8,6 +8,7 @@ import requests
 DEFAULT_AI_URL = "https://api.xah.io/v1/chat/completions"
 DEFAULT_AI_MODEL = "pandaka/deepseek-v4.1-flash-1017"
 DEFAULT_AI_TIMEOUT = 120
+_http = requests.Session()
 
 PROMPT = (
     "Đây là ảnh captcha. Chỉ trả về đúng chuỗi mã ký tự trong hình ảnh "
@@ -100,7 +101,7 @@ def solve_captcha(image: str) -> str:
         }],
     }
 
-    res = requests.post(api_url, headers=headers, json=payload, timeout=timeout)
+    res = _http.post(api_url, headers=headers, json=payload, timeout=timeout)
     if res.status_code == 429:
         raise CaptchaRateLimitError(res.text[:300])
     if not res.ok:

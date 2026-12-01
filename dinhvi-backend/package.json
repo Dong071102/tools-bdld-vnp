@@ -15,8 +15,6 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "mssql": "^12.6.0",
-    "mysql2": "^3.22.5",
-    "sqlite3": "^5.1.7",
     "xmldom": "^0.6.0"
   },
   "devDependencies": {

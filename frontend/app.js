@@ -1,3 +1,32 @@
+// Escape HTML để chống XSS khi render dữ liệu từ DB/Excel vào innerHTML
+function escapeHtml(str) {
+    return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+// Tự động gắn JWT Authorization header cho mọi lời gọi same-origin /api/
+(function installAuthFetch() {
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = (input, init = {}) => {
+        const url = typeof input === "string" ? input : (input && input.url) || "";
+        if (url.startsWith("/api/") && !url.startsWith("/api/auth/login")) {
+            const token = localStorage.getItem("vnpost_token");
+            if (token) {
+                const headers = new Headers(init.headers || (typeof input !== "string" && input.headers) || {});
+                if (!headers.has("Authorization")) {
+                    headers.set("Authorization", `Bearer ${token}`);
+                }
+                init = { ...init, headers };
+            }
+        }
+        return nativeFetch(input, init);
+    };
+})();
+
 // Global State
 let currentPage = 1;
 let pageSize = 50;
@@ -880,7 +909,17 @@ async function exportExcel() {
             sort_col: sortCol,
             sort_dir: sortDir
         });
-        window.open(`/api/summary/export?${queryParams.toString()}`);
+        const res = await fetch(`/api/summary/export?${queryParams.toString()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "report_ton.xlsx";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
     } catch (e) {
         showToast("Lỗi tải xuống excel.", "error");
     }
@@ -2347,15 +2386,15 @@ async function loadUsersList() {
             const isSelf = user.id === currentUser.id;
             const roleBadge = isAdminRow ? "badge badge-success" : "badge badge-primary";
             const roleText = isAdminRow ? "Admin" : "Nhân viên";
-            const vnpostUserText = user.vnpost_username ? `<code style="font-size: 13px; color: var(--accent-emerald); font-weight: bold;">${user.vnpost_username}</code>` : `<span class="text-muted" style="font-size: 13px;">Chưa cấu hình</span>`;
+            const vnpostUserText = user.vnpost_username ? `<code style="font-size: 13px; color: var(--accent-emerald); font-weight: bold;">${escapeHtml(user.vnpost_username)}</code>` : `<span class="text-muted" style="font-size: 13px;">Chưa cấu hình</span>`;
             const selfTag = isSelf ? ` <span class="badge" style="font-size: 11px; background: var(--accent-emerald-light); color: var(--accent-emerald); margin-left: 4px;">Bạn</span>` : "";
 
             tr.innerHTML = `
-                <td style="font-weight: 700;">${user.username}${selfTag}</td>
+                <td style="font-weight: 700;">${escapeHtml(user.username)}${selfTag}</td>
                 <td>${vnpostUserText}</td>
                 <td><span class="${roleBadge}">${roleText}</span></td>
                 <td>${user.concurrency_limit} luồng</td>
-                <td>${user.created_at || '-'}</td>
+                <td>${escapeHtml(user.created_at || '-')}</td>
                 <td class="text-right">
                     <button class="btn btn-secondary btn-sm btn-edit-user"><i class="fa-solid fa-pen"></i> Sửa</button>
                     ${isSelf ? "" : `<button class="btn btn-danger btn-sm btn-delete-user"><i class="fa-solid fa-trash"></i> Xóa</button>`}
@@ -2575,7 +2614,9 @@ document.getElementById("btn-open-create-user-modal").addEventListener("click", 
     document.getElementById("user-modal-role").value = "staff";
     document.getElementById("user-modal-concurrency").value = "3";
     document.getElementById("user-modal-vnpost-username").value = "";
-    document.getElementById("user-modal-vnpost-password").value = "";
+    const vnpostPwCreate = document.getElementById("user-modal-vnpost-password");
+    vnpostPwCreate.value = "";
+    vnpostPwCreate.placeholder = "Mật khẩu BCCP";
     userModal.style.display = "flex";
 });
 
@@ -2591,7 +2632,9 @@ window.openEditUserModal = function (user) {
     document.getElementById("user-modal-role").value = user.role;
     document.getElementById("user-modal-concurrency").value = user.concurrency_limit;
     document.getElementById("user-modal-vnpost-username").value = user.vnpost_username || "";
-    document.getElementById("user-modal-vnpost-password").value = user.vnpost_password || "";
+    const vnpostPwInput = document.getElementById("user-modal-vnpost-password");
+    vnpostPwInput.value = "";
+    vnpostPwInput.placeholder = user.has_vnpost_password ? "Đã lưu (để trống nếu giữ nguyên)" : "Mật khẩu BCCP";
     userModal.style.display = "flex";
 };
 
@@ -2620,14 +2663,15 @@ userModalForm.addEventListener("submit", async (e) => {
     const body = {
         role,
         concurrency_limit: concurrency,
-        vnpost_username: vnpostUsername,
-        vnpost_password: vnpostPassword
+        vnpost_username: vnpostUsername
     };
     if (!isEdit) {
         body.username = username;
         body.password = password;
-    } else if (password.trim() !== "") {
-        body.password = password;
+        if (vnpostPassword.trim() !== "") body.vnpost_password = vnpostPassword;
+    } else {
+        if (password.trim() !== "") body.password = password;
+        if (vnpostPassword.trim() !== "") body.vnpost_password = vnpostPassword;
     }
 
     try {
@@ -5245,8 +5289,8 @@ function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeS
             return `
                 <tr ${rowClass}>
                     <td class="text-center">${isTotalRow ? "★" : startIdx + idx + 1}</td>
-                    <td><strong>${maBc}</strong></td>
-                    <td>${tenBc}</td>
+                    <td><strong>${escapeHtml(maBc)}</strong></td>
+                    <td>${escapeHtml(tenBc)}</td>
                     <td class="text-right">${formatNumber(r["SL Tồn 3N"] || 0)}</td>
                     <td class="text-right">${formatCurrency(r["Tiền COD 3N"] || 0)}</td>
                     <td class="text-right">${formatNumber(r["SL Tồn 5N"] || 0)}</td>
@@ -5289,9 +5333,9 @@ function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeS
         tbody.innerHTML = pageRows.map((r, idx) => `
             <tr>
                 <td class="text-center">${startIdx + idx + 1}</td>
-                <td><strong>${r["Bưu tá phát"] || "(Chưa gán bưu tá)"}</strong></td>
-                <td>${r["Mã bưu cục"] || ""}</td>
-                <td>${r["Bưu cục Phát"] || ""}</td>
+                <td><strong>${escapeHtml(r["Bưu tá phát"] || "(Chưa gán bưu tá)")}</strong></td>
+                <td>${escapeHtml(r["Mã bưu cục"] || "")}</td>
+                <td>${escapeHtml(r["Bưu cục Phát"] || "")}</td>
                 <td class="text-right">${formatNumber(r["SL Tồn 3N"] || 0)}</td>
                 <td class="text-right">${formatCurrency(r["Tiền COD 3N"] || 0)}</td>
                 <td class="text-right">${formatNumber(r["SL Tồn 5N"] || 0)}</td>
@@ -5333,21 +5377,22 @@ function renderLoctonTableInto(thead, tbody, tabNum, pageRows, startIdx, activeS
                 ? "background: rgba(16, 185, 129, 0.15); color: var(--accent-emerald);"
                 : "background: rgba(245, 158, 11, 0.15); color: #d97706;";
             const codeVal = String(r["Mã bưu gửi"] || "").trim();
+            const safeCode = escapeHtml(codeVal);
             const codeHtml = codeVal
-                ? `<span class="item-code-cell"><strong>${codeVal}</strong><button type="button" class="btn-trace-inline" data-trace-code="${codeVal}" title="Định vị chi tiết bưu gửi ${codeVal}"><i class="fa-solid fa-location-crosshairs"></i></button></span>`
+                ? `<span class="item-code-cell"><strong>${safeCode}</strong><button type="button" class="btn-trace-inline" data-trace-code="${safeCode}" title="Định vị chi tiết bưu gửi ${safeCode}"><i class="fa-solid fa-location-crosshairs"></i></button></span>`
                 : "";
             return `
                 <tr>
                     <td class="text-center">${startIdx + idx + 1}</td>
                     <td>${codeHtml}</td>
-                    <td>${r["Mã BC phát"] || r["Mã bưu cục"] || ""}</td>
-                    <td>${r["Tên BC phát"] || r["Bưu cục Phát"] || ""}</td>
-                    <td>${r["Ngày đến BC phát"] || r["DK1"] || ""}</td>
-                    <td><span class="badge" style="background: var(--bg-secondary); font-size: 11.5px; padding: 2px 8px; border-radius: 4px; font-weight: 600;">${r["Thời gian tồn"] || ""}</span></td>
-                    <td><span class="badge" style="${statusBadgeClass} font-size: 11.5px; padding: 3px 8px; border-radius: 4px; font-weight: 600;">${r["Trạng thái hiện tại"] || r["Trạng thái cuối cùng"] || "Chưa có thông tin"}</span></td>
-                    <td><span style="font-size: 12.5px; color: var(--text-primary); font-weight: 500;">${r["Vị trí cuối cùng"] || "-"}</span></td>
-                    <td style="font-size: 12px; color: var(--text-muted);">${r["Thời gian cập nhật"] || r["Thời gian quét"] || ""}</td>
-                    <td>${r["Bưu tá phát"] || r["Bưu tá"] || r["Người ký nhận"] || ""}</td>
+                    <td>${escapeHtml(r["Mã BC phát"] || r["Mã bưu cục"] || "")}</td>
+                    <td>${escapeHtml(r["Tên BC phát"] || r["Bưu cục Phát"] || "")}</td>
+                    <td>${escapeHtml(r["Ngày đến BC phát"] || r["DK1"] || "")}</td>
+                    <td><span class="badge" style="background: var(--bg-secondary); font-size: 11.5px; padding: 2px 8px; border-radius: 4px; font-weight: 600;">${escapeHtml(r["Thời gian tồn"] || "")}</span></td>
+                    <td><span class="badge" style="${statusBadgeClass} font-size: 11.5px; padding: 3px 8px; border-radius: 4px; font-weight: 600;">${escapeHtml(r["Trạng thái hiện tại"] || r["Trạng thái cuối cùng"] || "Chưa có thông tin")}</span></td>
+                    <td><span style="font-size: 12.5px; color: var(--text-primary); font-weight: 500;">${escapeHtml(r["Vị trí cuối cùng"] || "-")}</span></td>
+                    <td style="font-size: 12px; color: var(--text-muted);">${escapeHtml(r["Thời gian cập nhật"] || r["Thời gian quét"] || "")}</td>
+                    <td>${escapeHtml(r["Bưu tá phát"] || r["Bưu tá"] || r["Người ký nhận"] || "")}</td>
                     <td class="text-right" style="font-weight: 600;">${formatCurrency(r["Tiền COD"] || r["COD"] || 0)}</td>
                     <td class="text-right">${formatNumber(r["Khối lượng"] || r["Trọng lượng"] || 0)}</td>
                 </tr>

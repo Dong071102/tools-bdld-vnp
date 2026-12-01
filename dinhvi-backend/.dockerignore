@@ -4,3 +4,7 @@ data.db
 .vscode
 .idea
 *.log
+test_*.mjs
+test_*.js
+*.png
+*.html

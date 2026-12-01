@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -29,6 +30,8 @@ DINHVI_BACKEND_URL = os.getenv("DINHVI_BACKEND_URL", "http://localhost:5000")
 LOCTON_BACKEND_URL = os.getenv("LOCTON_BACKEND_URL", "http://vnp-locton-backend:3001")
 JWT_SECRET = os.getenv("JWT_SECRET", "vnpost-excel-exporter-jwt-secret-key-2026-dynamic-secure")
 JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_DAYS = int(os.getenv("JWT_EXPIRE_DAYS", "7"))
+http_session = requests.Session()
 PBI_ERROR_TEXT = "Lỗi URL Power BI, liên hệ bộ phận IT để hỗ trợ"
 
 PROVINCE_SQL = "province_ton = N'BĐT Lâm Đồng'"
@@ -734,10 +737,27 @@ def scheduler_thread():
         time.sleep(30)
 
 
+# --- AUTH DEPENDENCIES ---
+
+def get_current_user(authorization: str = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Không tìm thấy mã Token xác thực.")
+    try:
+        return jwt.decode(authorization.split(" ")[1], JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except Exception:
+        raise HTTPException(status_code=403, detail="Token không hợp lệ hoặc đã hết hạn.")
+
+
+def require_admin(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Từ chối truy cập. Quyền Admin được yêu cầu.")
+    return current_user
+
+
 # --- STATUS & CRAWL ENDPOINTS ---
 
 @app.get("/api/status")
-def get_status():
+def get_status(_user: dict = Depends(get_current_user)):
     last_time = crawl_state["last_crawl_time"]
     return {
         "is_crawling": crawl_state["is_crawling"],
@@ -750,7 +770,7 @@ def get_status():
 
 
 @app.get("/api/check-pbi-url")
-def check_pbi_url():
+def check_pbi_url(_user: dict = Depends(get_current_user)):
     is_valid, _, code = check_powerbi_url_health()
     if not is_valid:
         _set_pbi_error(code, PBI_ERROR_TEXT)
@@ -760,7 +780,7 @@ def check_pbi_url():
 
 
 @app.post("/api/trigger-crawl")
-def trigger_crawl(background_tasks: BackgroundTasks):
+def trigger_crawl(background_tasks: BackgroundTasks, _user: dict = Depends(get_current_user)):
     if crawl_state["is_crawling"]:
         return {"status": "already_running", "message": "Crawl is already in progress"}
 
@@ -787,7 +807,7 @@ class PosConfigRequest(BaseModel):
 
 
 @app.get("/api/pos-config")
-def get_pos_configs():
+def get_pos_configs(_user: dict = Depends(get_current_user)):
     conn = get_connection(with_db=True)
     try:
         with conn.cursor() as cursor:
@@ -817,7 +837,7 @@ def get_pos_configs():
 
 
 @app.post("/api/pos-config")
-def update_pos_configs(req: PosConfigRequest):
+def update_pos_configs(req: PosConfigRequest, _admin: dict = Depends(require_admin)):
     if not req.configs:
         return {"status": "ok", "updated": 0}
     conn = get_connection(with_db=True, autocommit=False)
@@ -854,7 +874,7 @@ def update_pos_configs(req: PosConfigRequest):
 # --- DASHBOARD DATA ENDPOINTS ---
 
 @app.get("/api/filters")
-def get_filters():
+def get_filters(_user: dict = Depends(get_current_user)):
     conn = get_connection(with_db=True)
     try:
         with conn.cursor() as cursor:
@@ -898,7 +918,7 @@ def get_filters():
 
 
 @app.get("/api/summary")
-def get_summary(nhom_kh: str = ""):
+def get_summary(nhom_kh: str = "", _user: dict = Depends(get_current_user)):
     conn = get_connection(with_db=True)
     try:
         clauses = [PROVINCE_SQL, ACTIVE_POS_SQL]
@@ -943,7 +963,7 @@ def get_summary(nhom_kh: str = ""):
 
 
 @app.get("/api/bckt-summary")
-def get_bckt_summary():
+def get_bckt_summary(_user: dict = Depends(get_current_user)):
     conn = get_connection(with_db=True)
     try:
         with conn.cursor() as cursor:
@@ -1003,6 +1023,7 @@ def get_detailed(
     sort_col: str = "item_code",
     sort_dir: str = "asc",
     codes_only: bool = False,
+    _user: dict = Depends(get_current_user),
 ):
     conn = get_connection(with_db=True)
     try:
@@ -1062,6 +1083,7 @@ def get_export(
     nhom_kh: str = "",
     sort_col: str = "item_code",
     sort_dir: str = "asc",
+    _user: dict = Depends(get_current_user),
 ):
     try:
         wb, _ = _build_ton_export_workbook(
@@ -1084,7 +1106,7 @@ def get_export(
 
 
 @app.get("/api/history")
-def get_history():
+def get_history(_user: dict = Depends(get_current_user)):
     conn = get_connection(with_db=True)
     try:
         with conn.cursor() as cursor:
@@ -1116,6 +1138,7 @@ def get_inventory_comparison(
     target_date: Optional[str] = None,
     pos_code: Optional[str] = None,
     nhom_kh: Optional[str] = None,
+    _user: dict = Depends(get_current_user),
 ):
     conn = get_connection(with_db=True)
     try:
@@ -1348,6 +1371,7 @@ def get_thongke_drilldown(
     search: Optional[str] = None,
     page: int = 1,
     limit: int = 50,
+    _user: dict = Depends(get_current_user),
 ):
     conn = get_connection(with_db=True)
     try:
@@ -1404,6 +1428,7 @@ def export_thongke_drilldown(
     status_name: Optional[str] = None,
     nhom_kh: Optional[str] = None,
     search: Optional[str] = None,
+    _user: dict = Depends(get_current_user),
 ):
     conn = get_connection(with_db=True)
     try:
@@ -1461,8 +1486,9 @@ def export_inventory_comparison(
     target_date: Optional[str] = None,
     pos_code: Optional[str] = None,
     nhom_kh: Optional[str] = None,
+    _user: dict = Depends(get_current_user),
 ):
-    data = get_inventory_comparison(target_date=target_date, pos_code=pos_code, nhom_kh=nhom_kh)
+    data = get_inventory_comparison(target_date=target_date, pos_code=pos_code, nhom_kh=nhom_kh, _user=_user)
     wb = Workbook()
     title_font = Font(name="Calibri", size=14, bold=True, color="047857")
     border = _thin_border("D1D5DB")
@@ -1577,21 +1603,6 @@ class SettingsUpdate(BaseModel):
     password: Optional[str] = None
 
 
-def get_current_user(authorization: str = Header(None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Không tìm thấy mã Token xác thực.")
-    try:
-        return jwt.decode(authorization.split(" ")[1], JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except Exception:
-        raise HTTPException(status_code=403, detail="Token không hợp lệ hoặc đã hết hạn.")
-
-
-def require_admin(current_user: dict = Depends(get_current_user)):
-    if current_user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Từ chối truy cập. Quyền Admin được yêu cầu.")
-    return current_user
-
-
 @app.get("/api/auth/login-captcha")
 def get_login_captcha():
     try:
@@ -1669,7 +1680,12 @@ def auth_login(req: LoginRequest):
                         logger.warning(f"Login optional captcha VNPost refresh error for '{username}': {e}")
 
             token = jwt.encode(
-                {"id": user_id, "username": db_username, "role": db_role},
+                {
+                    "id": user_id,
+                    "username": db_username,
+                    "role": db_role,
+                    "exp": datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRE_DAYS),
+                },
                 JWT_SECRET,
                 algorithm=JWT_ALGORITHM,
             )
@@ -1779,7 +1795,7 @@ def admin_get_users(_admin: dict = Depends(require_admin)):
                     "concurrency_limit": r[3] or 3,
                     "created_at": r[4].strftime("%Y-%m-%d %H:%M:%S") if r[4] else None,
                     "vnpost_username": r[5] or "",
-                    "vnpost_password": r[6] or "",
+                    "has_vnpost_password": bool(r[6]),
                 }
                 for r in cursor.fetchall()
             ]
@@ -2044,13 +2060,16 @@ def captcha_solve(req: CaptchaSolveRequest, _user: dict = Depends(get_current_us
 async def _proxy_dinhvi(target_path: str, request: Request, timeout: int = 120):
     headers = dict(request.headers)
     headers.pop("host", None)
+    body = await request.body()
+    params = dict(request.query_params)
     try:
-        resp = requests.request(
+        resp = await asyncio.to_thread(
+            http_session.request,
             method=request.method,
             url=f"{DINHVI_BACKEND_URL}{target_path}",
             headers=headers,
-            data=await request.body(),
-            params=dict(request.query_params),
+            data=body,
+            params=params,
             timeout=timeout,
         )
         return Response(content=resp.content, status_code=resp.status_code, headers=dict(resp.headers))

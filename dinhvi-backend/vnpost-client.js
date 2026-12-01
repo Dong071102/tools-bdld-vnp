@@ -278,7 +278,7 @@ function stripTags(html) {
   );
 }
 
-function parseTraceDetailHtml(html, itemCode) {
+export function parseTraceDetailHtml(html, itemCode) {
   // Lấy phần nội dung chính (bỏ header/menu/footer và script/style)
   let body = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
@@ -442,7 +442,19 @@ function parseTraceDetailHtml(html, itemCode) {
 }
 
 const TRACE_FORM_CACHE_TTL_MS = 3 * 60 * 1000;
+const MAX_TRACE_FORM_CACHE = 100;
 const traceFormCache = new Map();
+
+function setTraceFormCache(key, value) {
+  if (traceFormCache.size >= MAX_TRACE_FORM_CACHE) {
+    const now = Date.now();
+    for (const [k, v] of traceFormCache.entries()) {
+      if (now - v.ts >= TRACE_FORM_CACHE_TTL_MS) traceFormCache.delete(k);
+    }
+    if (traceFormCache.size >= MAX_TRACE_FORM_CACHE) traceFormCache.clear();
+  }
+  traceFormCache.set(key, value);
+}
 
 async function fetchTraceFormMeta(cookieMap) {
   const cookiesStr = cookieMapToString(cookieMap);
@@ -500,7 +512,7 @@ async function fetchTraceFormMeta(cookieMap) {
   }
 
   const meta = { fields, inputKey, submitName, submitValue, ts: Date.now() };
-  traceFormCache.set(cookieMapToString(cookieMap), meta);
+  setTraceFormCache(cookieMapToString(cookieMap), meta);
   return meta;
 }
 
@@ -545,7 +557,7 @@ export async function traceItemFromVnpost(itemCode, cookieStringOrMap) {
     // Cập nhật lại ViewState mới từ trang kết quả cho lần tra cứu kế tiếp
     const freshFields = parseAspNetFields(postHtml);
     if (freshFields.__VIEWSTATE) {
-      traceFormCache.set(cacheKey, { ...meta, fields: freshFields, ts: Date.now() });
+      setTraceFormCache(cacheKey, { ...meta, fields: freshFields, ts: Date.now() });
     }
     return parseTraceDetailHtml(postHtml, cleanCode);
   };

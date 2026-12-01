@@ -25,7 +25,8 @@ const BATCH_SIZE = 500;
 const MAX_SESSIONS = 10;
 const TRACE_URL = 'https://bccp.vnpost.vn/BCCP.aspx?act=TraceListv2';
 
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+app.use(cors(ALLOWED_ORIGINS.length > 0 ? { origin: ALLOWED_ORIGINS } : {}));
 app.use(express.json({ limit: '100mb' }));
 
 initDatabase()
@@ -49,10 +50,18 @@ function formatCookiesObj(cookiesObj) {
 }
 
 const COOKIE_CACHE_TTL_MS = 60 * 1000;
+const MAX_COOKIE_CACHE_ENTRIES = 100;
 const cookieHealthCache = new Map();
 
 function markCookieHealth(cookieStr, active) {
   if (!cookieStr) return;
+  if (cookieHealthCache.size >= MAX_COOKIE_CACHE_ENTRIES) {
+    const now = Date.now();
+    for (const [k, v] of cookieHealthCache.entries()) {
+      if (now - v.ts >= COOKIE_CACHE_TTL_MS) cookieHealthCache.delete(k);
+    }
+    if (cookieHealthCache.size >= MAX_COOKIE_CACHE_ENTRIES) cookieHealthCache.clear();
+  }
   cookieHealthCache.set(cookieStr, { active: !!active, ts: Date.now() });
 }
 
@@ -139,7 +148,7 @@ function sendMergedExcel(res, merged) {
 }
 
 function authenticateToken(req, res, next) {
-  const authHeader = req.headers.authorization || req.query.authorization;
+  const authHeader = req.headers.authorization;
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'Không tìm thấy mã Token xác thực.' });
 
@@ -200,7 +209,7 @@ app.post('/api/auth/login', async (req, res) => {
       );
     }
 
-    const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET);
+    const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
     res.json({
       token,
       user: {
