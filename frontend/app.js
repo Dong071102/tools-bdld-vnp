@@ -5422,7 +5422,7 @@ async function openTraceItemModal(itemCode) {
                     : `<tr><td colspan="${Math.max(1, (tbl.headers || []).length)}" class="text-center text-muted" style="padding: 14px;">Không có dữ liệu</td></tr>`;
                 sections.push(`
                     <div class="trace-section-title">${escapeTraceHtml(tbl.title || "Hành trình bưu gửi")}</div>
-                    <div class="table-container" style="margin-bottom: 12px; max-height: 320px; overflow: auto; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 8px;">
+                    <div class="table-container" style="margin-bottom: 14px; overflow-x: auto; overflow-y: visible; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 8px;">
                         <table class="table">
                             <thead><tr>${headHtml}</tr></thead>
                             <tbody>${rowsHtml}</tbody>
