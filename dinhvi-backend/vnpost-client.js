@@ -291,8 +291,8 @@ function parseTraceDetailHtml(html, itemCode) {
 
   while ((tblMatch = leafTableRe.exec(body)) !== null) {
     const tblHtml = tblMatch[0];
-    // Bỏ qua bảng chứa ô nhập liệu form tra cứu
-    if (/<input\b[^>]*type=["'](?:text|submit|button|password)["']|<textarea\b|<select\b/i.test(tblHtml)) {
+    // Bỏ qua bảng chứa ô nhập liệu / radio chọn loại tra cứu của form
+    if (/<input\b[^>]*type=["'](?:text|submit|button|password|radio|checkbox)["']|<textarea\b|<select\b/i.test(tblHtml)) {
       continue;
     }
 
@@ -342,8 +342,12 @@ function parseTraceDetailHtml(html, itemCode) {
     }
 
     if (rows.length >= 1) {
-      tableIdx++;
       const headers = rows[0].cells;
+      const joinedText = rows.map(r => r.cells.join(' ')).join(' ');
+      if (/Bưu gửi\/Bản kê BĐ10/i.test(joinedText) && /Số hiệu túi/i.test(joinedText)) {
+        continue;
+      }
+      tableIdx++;
       const dataRows = rows.slice(1).map(r => r.cells);
       if (dataRows.length > 0 || hasHeader) {
         tables.push({
